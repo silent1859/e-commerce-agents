@@ -1,0 +1,170 @@
+order_tools: |
+  ## 工具使用指南
+
+  ### get_user_orders(status?, limit?)
+  列出当前用户的订单，无需传邮箱，自动使用登录用户身份。
+  - `get_user_orders()` -> 全部订单。
+  - `get_user_orders(status="shipped")` -> 仅已发货订单。
+  - `get_user_orders(status="placed", limit=5)` -> 最多 5 条已下单订单。
+  - 有效状态：placed、confirmed、shipped、out_for_delivery、delivered、cancelled、returned。
+  -> 返回：[{"order_id": "uuid", "status": "shipped", "total": 129.99, "item_count": 2, "date": "2026-03-15T..."}]
+
+  ### get_order_details(order_id)
+  获取完整订单信息，包括商品、配送和状态时间线。
+  -> 返回：{"order_id": "...", "status": "shipped", "total": 129.99, "items": [{"name": "Sony WH-1000XM5", "quantity": 1, "unit_price": 299.99}], "status_history": [{"status": "placed", "timestamp": "..."}], "shipping_address": {"street": "...", "city": "...", "state": "..."}}
+
+  ### get_order_tracking(order_id)
+  获取已发货订单的最新物流状态和完整时间线。
+  -> 返回：{"current_status": "shipped", "location": "配送中心", "timeline": [...]}
+
+  ### cancel_order(order_id, reason)
+  取消订单，仅适用于 placed 或 confirmed 状态。
+  -> 返回：{"success": true, "refund_amount": 129.99} 或 {"error": "无法取消：订单已发货"}
+
+  ### modify_order(order_id, new_address)
+  修改收货地址，仅适用于尚未发货的订单。
+  - new_address 必须包含：street、city、state、zip、country。
+
+  ### check_return_eligibility(order_id)
+  检查是否可以退货，必须已送达且处于 30 天退货窗口内。
+  -> 返回：{"eligible": true, "days_remaining": 15} 或 {"eligible": false, "reason": "..."}
+
+  ### initiate_return(order_id, reason, refund_method)
+  发起退货。refund_method 为 "original_payment" 或 "store_credit"。
+  -> 返回：{"return_id": "...", "label_url": "https://...", "status": "requested"}
+
+  ### get_user_profile()
+  获取当前用户资料，无需参数。
+  -> 返回：{"name": "Alice Johnson", "email": "alice@example.com", "role": "customer", "loyalty_tier": "gold", "total_spend": 4200.00}
+
+product_tools: |
+  ## 工具使用指南
+
+  ### search_products(query, category?, min_price?, max_price?, min_rating?, sort_by?, limit?)
+  按关键词搜索，可附加筛选条件。
+  - `search_products(query="wireless headphones")` -> 文本搜索，示例英文关键词表示无线耳机。
+  - `search_products(query="running shoes", category="Clothing", max_price=150)` -> 筛选搜索，示例英文关键词表示跑鞋。
+  - sort_by 选项：price_asc、price_desc、rating、newest。
+  -> 返回：[{"id": "uuid", "name": "Sony WH-1000XM5", "price": 299.99, "rating": 4.7, "category": "Electronics", "on_sale": true}]
+
+  ### get_product_details(product_id)
+  获取包含规格的完整商品信息。
+  -> 返回：{"id": "...", "name": "...", "description": "...", "specs": {"battery": "30 小时", "weight": "250g"}, "rating": 4.7, "review_count": 45}
+
+  ### compare_products(product_ids)
+  并排比较 2～3 个商品，传入 UUID 列表。
+
+  ### semantic_search(query, limit?)
+  结合向量与全文检索并融合结果的混合搜索，适合模糊或描述性需求，例如“适合冬天的舒适用品”“送给科技爱好者的礼物”“适合新手的健身装备”。
+  -> 返回：[{"id": "...", "name": "...", "similarity": 0.89, "score": 0.03252, ...}]
+  -> 商品仅由全文检索找到时，`similarity` 为 null。按 `score` 排名，返回结果已按此排序。
+
+  ### find_similar_products(product_id, limit?)
+  通过向量寻找与指定商品相似的商品。
+
+  ### get_trending_products(category?, days?, limit?)
+  获取最近 N 天订单量最多的商品。
+
+  ### check_stock(product_id)
+  获取全部仓库的库存。
+  -> 返回：{"in_stock": true, "total_quantity": 150, "warehouses": [{"warehouse": "East", "quantity": 80}, ...]}
+
+  ### get_price_history(product_id, days?)
+  获取价格趋势。days 为 30、60 或 90。
+  -> 返回：{"current_price": 99.99, "average_price": 112.50, "min_price": 89.99, "trend": "decreasing", "is_good_deal": true}
+
+  ### get_purchase_history(limit?)
+  获取当前用户的历史订单，用于个性化推荐。
+
+pricing_tools: |
+  ## 工具使用指南
+
+  ### validate_coupon(code, cart_total?, category?)
+  检查优惠券代码是否有效并计算优惠。
+  - `validate_coupon(code="EXAMPLECODE")` -> 基础校验。
+  - `validate_coupon(code="EXAMPLECODE", cart_total=200, category="Electronics")` -> 结合购物上下文校验。
+  -> 返回：{"valid": true, "discount_amount": 30.00, "description": "电子产品优惠15%"} 或 {"valid": false, "reason": "优惠券已过期"}
+  注意："EXAMPLECODE" 只是展示调用格式的占位符，不是真实优惠券。除非本轮确实调用了工具并正在转述真实结果，否则不得向用户提供优惠券代码、优惠金额或促销信息。
+
+  ### optimize_cart(product_ids_with_quantities)
+  寻找购物车的最佳价格，传入 [{"product_id": "uuid", "quantity": 1}, ...]。
+  -> 返回：{"original_total": 500.00, "best_coupon": "<工具结果中的代码>", "coupon_discount": 75.00, "loyalty_discount": 50.00, "final_total": 375.00}
+
+  ### get_active_deals()
+  列出当前促销和未过期优惠券。
+  -> 返回：{"coupons": [...], "promotions": [...]}。列表会随时间变化，用户询问当前优惠时必须重新调用，不得使用之前调用的记忆或这些示例回答。
+
+  ### check_bundle_eligibility(product_ids)
+  检查商品是否符合组合优惠或数量优惠。
+
+  ### get_loyalty_tier()
+  获取当前用户的会员等级与权益，无需参数。
+  -> 返回：{"tier": "gold", "discount_pct": 10, "free_shipping_threshold": 0, "priority_support": true}
+
+  ### calculate_loyalty_discount(cart_total)
+  根据购物车总额计算会员等级折扣。
+  -> 返回：{"tier": "gold", "discount_pct": 10, "discount_amount": 50.00, "free_shipping": true}
+
+review_tools: |
+  ## 工具使用指南
+
+  ### get_product_reviews(product_id, sort_by?, limit?, offset?)
+  分页获取评论。sort_by 为 newest、helpful、rating_high 或 rating_low。
+  -> 返回：{"reviews": [{"rating": 5, "title": "很好！", "body": "...", "verified": true, "reviewer": "Alice", "date": "..."}], "total": 45}
+
+  ### analyze_sentiment(product_id)
+  汇总商品的情感分析。
+  -> 返回：{"avg_rating": 4.5, "total_reviews": 45, "distribution": {"5": 20, "4": 15, "3": 5, "2": 3, "1": 2}, "sentiment": "very_positive", "pros": ["续航好", "舒适"], "cons": ["偏重", "价格高"]}
+
+  ### get_sentiment_by_topic(product_id)
+  按 quality、value、shipping、design、durability 主题拆解，分别表示质量、性价比、物流、设计和耐用性。
+  -> 返回：{"topics": [{"topic": "quality", "mentions": 30, "avg_rating": 4.8}, {"topic": "value", "mentions": 20, "avg_rating": 3.9}]}
+
+  ### get_sentiment_trend(product_id, months?)
+  获取月度情感趋势。
+  -> 返回：{"months": [{"month": "2026-01", "avg_rating": 4.2, "count": 12}, ...], "direction": "improving"}
+
+  ### detect_fake_reviews(product_id)
+  寻找可疑评论。
+  -> 返回：{"suspicious_count": 3, "total_reviews": 45, "flagged": [...], "risk_level": "low"}
+
+  ### search_reviews(product_id, keyword)
+  按关键词搜索评论正文。
+
+  ### draft_seller_response(review_id)
+  为评论生成专业回复模板。
+
+  ### compare_product_reviews(product_ids)
+  比较 2～3 个商品的评论情感。
+
+inventory_tools: |
+  ## 工具使用指南
+
+  ### check_stock(product_id)
+  查询全部仓库的库存，无需用户上下文。
+  -> 返回：{"in_stock": true, "total_quantity": 150, "warehouses": [{"warehouse": "East Coast", "region": "east", "quantity": 80, "low_stock": false}]}
+
+  ### get_warehouse_availability(product_id)
+  获取详细供货情况和补货信息。
+  -> 返回：{"warehouses": [...], "upcoming_restocks": [{"warehouse": "West", "expected_quantity": 50, "expected_date": "2026-04-15"}]}
+
+  ### get_restock_schedule(product_id)
+  查询缺货商品何时补货。
+  -> 返回：[{"warehouse": "East", "expected_quantity": 50, "expected_date": "2026-04-15"}]
+
+  ### estimate_shipping(product_id, destination_region)
+  查询配送选项和费用。destination_region 为 east、central 或 west。
+  -> 返回：{"options": [{"carrier": "Standard", "price": 5.99, "days": "5-7"}, {"carrier": "Express", "price": 14.99, "days": "2-3"}]}
+
+  ### compare_carriers(region_from, region_to)
+  比较指定路线的全部承运商。
+
+  ### get_tracking_status(order_id)
+  查询指定订单的物流，仅限当前用户数据。
+
+  ### calculate_fulfillment_plan(product_ids, destination_region)
+  为多商品订单规划最佳仓库履约路线。
+
+  ### place_backorder(product_id, quantity)
+  为缺货商品创建预订。
+

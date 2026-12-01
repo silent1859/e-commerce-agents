@@ -1,0 +1,80 @@
+"use client";
+
+import Link from "next/link";
+import { motion, useReducedMotion } from "framer-motion";
+import { ArrowRight } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { AGENTS } from "@/lib/agents";
+import { pageEnter, listStagger, listItem, instant } from "@/lib/motion";
+import { SectionHeader } from "@/components/ui/section-header";
+import { displayLabel } from "@/lib/locale";
+
+export default function AgentsIndexPage() {
+  const reduce = useReducedMotion();
+
+  return (
+    <motion.div
+      variants={reduce ? instant : pageEnter}
+      initial="hidden"
+      animate="visible"
+      className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8"
+    >
+      <SectionHeader
+        eyebrow="多智能体平台"
+        title="专业智能体"
+      />
+      <p className="max-w-2xl text-sm text-muted-foreground">
+        六个专业智能体协作处理购物流程中的各类需求。每个智能体配备专用工具，由总调度通过 A2A 协议调用。
+      </p>
+
+      <motion.div
+        variants={reduce ? undefined : listStagger}
+        initial={reduce ? undefined : "hidden"}
+        animate={reduce ? undefined : "visible"}
+        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+      >
+        {AGENTS.map((agent) => {
+          const Icon = agent.icon;
+          return (
+            <motion.div key={agent.slug} variants={reduce ? undefined : listItem}>
+              <Link
+                href={`/agents/${agent.slug}`}
+                className="group/card flex h-full flex-col rounded-xl bg-card p-5 ring-1 ring-foreground/10 transition-shadow hover:shadow-md"
+              >
+                <div className="flex items-start gap-4">
+                  <div
+                    className={cn(
+                      "flex size-11 shrink-0 items-center justify-center rounded-xl transition-transform group-hover/card:scale-105",
+                      agent.accentBg,
+                    )}
+                  >
+                    <Icon className={cn("size-5", agent.accentText)} aria-hidden />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">{displayLabel(agent.name)}</p>
+                    <p className={cn("text-xs font-medium", agent.accentText)}>
+                      {displayLabel(agent.role)}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="mt-3 flex-1 text-xs leading-relaxed text-muted-foreground line-clamp-3">
+                  {displayLabel(agent.tagline)}
+                </p>
+
+                <div className="mt-4 flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">
+                    {agent.tools.length}  个工具
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary opacity-0 transition-opacity group-hover/card:opacity-100">
+                    查看详情 <ArrowRight className="size-3" />
+                  </span>
+                </div>
+              </Link>
+            </motion.div>
+          );
+        })}
+      </motion.div>
+    </motion.div>
+  );
+}

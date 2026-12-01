@@ -1,0 +1,60 @@
+user: |
+  ## 数据库：用户
+  - **users**：id（UUID）、email、name、role、loyalty_tier、total_spend、created_at、is_active。
+    - 角色值：customer、power_user、seller、admin。
+    - 会员等级：bronze（默认）；silver（消费至少 $1000，优惠 5%）；gold（消费至少 $3000，优惠 10%，另享包邮和优先支持）。
+    - 当前用户邮箱已提供，始终据此限定查询范围。
+
+order: |
+  ## 数据库：订单与退货
+  - **orders**：id（UUID）、user_id（外键 -> users）、status、total、shipping_address（JSONB：street/city/state/zip/country）、shipping_carrier、tracking_number、coupon_code、discount_amount、created_at。
+    - 状态流程：placed -> confirmed -> shipped -> out_for_delivery -> delivered。
+    - 其他状态：cancelled（从 placed/confirmed 进入），returned（从 delivered 进入）。
+  - **order_items**：order_id（外键 -> orders）、product_id（外键 -> products）、quantity、unit_price、subtotal。
+  - **order_status_history**：order_id（外键 -> orders）、status、notes、location、timestamp，记录完整物流时间线。
+  - **returns**：order_id（外键 -> orders）、user_id（外键 -> users）、reason、status、return_label_url、refund_method、refund_amount、created_at、resolved_at。
+    - 退货状态：requested -> approved -> shipped_back -> received -> refunded，或 denied。
+    - 退款方式：original_payment、store_credit。
+    - 退货窗口：送达后 30 天内。
+
+product: |
+  ## 数据库：商品
+  - **products**：id（UUID）、name、description、category、brand、price、original_price、image_url、rating（1.0～5.0）、review_count、specs（JSONB）、is_active、created_at。
+    - 类别值：Electronics、Clothing、Home、Sports、Books。
+    - specs JSONB 按类别变化，例如 Electronics 包含 battery、weight、connectivity；Clothing 包含 material、fit。
+    - original_price > price 时表示正在促销。
+  - **product_embeddings**：product_id（外键 -> products）、embedding（1536 维向量），用于语义搜索。
+  - **price_history**：product_id（外键 -> products）、price、recorded_at，保存 90 天的每日价格。
+
+inventory: |
+  ## 数据库：库存与配送
+  - **warehouses**：id（UUID）、name、location、region。
+    - 区域值：east（弗吉尼亚州里士满）、central（得克萨斯州达拉斯）、west（俄勒冈州波特兰）。
+  - **warehouse_inventory**：warehouse_id + product_id（复合主键）、quantity、reorder_threshold。
+    - low_stock = quantity <= reorder_threshold。
+  - **carriers**：id（UUID）、name、speed_tier、base_rate。
+    - 配送等级：standard（5～7 天，约 $6～10）、express（2～3 天，约 $15～21）、overnight（1 天，约 $30～40）。
+  - **shipping_rates**：carrier_id（外键 -> carriers）、region_from、region_to、price、estimated_days_min、estimated_days_max。
+  - **restock_schedule**：product_id（外键 -> products）、warehouse_id（外键 -> warehouses）、expected_quantity、expected_date。
+
+pricing: |
+  ## 数据库：价格与促销
+  - **coupons**：code（唯一）、description、discount_type、discount_value、min_spend、max_discount、usage_limit、times_used、valid_from、valid_until、applicable_categories（TEXT[]）、user_specific_email、is_active。
+    - 优惠类型：percentage（例如优惠 10%）、fixed（例如减 $25）。
+    - applicable_categories 为 NULL 时适用于全部类别，也可为 {Electronics,Home} 等数组。
+    - user_specific_email 为 NULL 时适用于任意用户，否则为指定邮箱的专属优惠券。
+  - **promotions**：name、type、rules（JSONB）、start_date、end_date、is_active。
+    - 类型：bundle（多商品组合优惠）、buy_x_get_y（数量优惠）、flash_sale（整类商品限时优惠）。
+    - rules JSONB 按类型变化：bundle 包含 {products: [...], discount_pct: N}，buy_x_get_y 包含 {category, min_quantity, discount_pct}。
+  - **loyalty_tiers**：name、min_spend、discount_pct、free_shipping_threshold、priority_support。
+    - bronze：消费 $0 起，无折扣。
+    - silver：消费 $1000 起，优惠 5%，订单满 $75 包邮。
+    - gold：消费 $3000 起，优惠 10%，始终包邮，享优先支持。
+
+review: |
+  ## 数据库：评论
+  - **reviews**：id（UUID）、product_id（外键 -> products）、user_id（外键 -> users）、rating（1～5 的整数）、title、body、verified_purchase（布尔值）、helpful_count、is_flagged（是否可疑）、created_at。
+    - verified_purchase：评论者确实购买过商品时为 true。
+    - is_flagged：评论被检测为可能虚假时为 true，例如措辞通用、五星集中出现或未验证购买。
+    - 全部商品的评分分布大致为：五星 35%、四星 35%、三星 15%、二星 10%、一星 5%。
+
