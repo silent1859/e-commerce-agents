@@ -334,7 +334,7 @@ def test_handoff_triage_prompt_does_not_reuse_the_tool_router_prompt() -> None:
     assert triage, "handoff-triage.yaml must exist and compose to a non-empty prompt"
     assert triage != orchestrator, "the two modes route by opposite mechanisms"
     assert "call_specialist_agent" not in triage
-    assert "hand off" in triage.lower() or "handoff" in triage.lower()
+    assert any(term in triage.lower() for term in ("hand off", "handoff", "交接"))
 
 
 def test_handoff_autonomous_mode_is_bounded() -> None:

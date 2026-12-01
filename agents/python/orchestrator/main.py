@@ -19,7 +19,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from orchestrator.routes import router
+from shared.config import settings
 from shared.db import close_db_pool, init_db_pool
+from shared.langgraph_checkpoints import get_langgraph_saver
 from shared.telemetry import instrument_fastapi, setup_telemetry
 
 logging.basicConfig(level=logging.INFO)
@@ -32,10 +34,14 @@ async def lifespan(app: FastAPI):
     setup_telemetry("ecommerce.orchestrator")
     instrument_fastapi(app)
     await init_db_pool()
-    logger.info("orchestrator.started")
-    yield
-    await close_db_pool()
-    logger.info("orchestrator.stopped")
+    try:
+        if settings.AGENT_FRAMEWORK == "langgraph":
+            await get_langgraph_saver()
+        logger.info("orchestrator.started")
+        yield
+    finally:
+        await close_db_pool()
+        logger.info("orchestrator.stopped")
 
 
 app = FastAPI(

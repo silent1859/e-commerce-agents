@@ -10,11 +10,9 @@ import json
 import operator
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Annotated, Any, TypedDict
 from uuid import uuid4
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -24,6 +22,7 @@ from orchestrator.modes.base import ModeCapabilities, RunContext
 from orchestrator.modes.tool_router import ToolRouterMode
 from shared.config import settings
 from shared.context import current_session_id, current_user_email, current_user_role
+from shared.langgraph_checkpoints import AsyncpgCheckpointSaver, get_langgraph_saver
 
 
 @asynccontextmanager
@@ -31,11 +30,7 @@ async def resume_lock(thread_id: str) -> AsyncIterator[None]:
     """Serialize approvals across HTTP workers with a Postgres advisory lock."""
     from shared.db import get_pool
 
-    try:
-        pool = get_pool()
-    except RuntimeError:
-        yield  # Offline graph callers have no application database.
-        return
+    pool = get_pool()
     async with pool.acquire() as conn:
         key = f"langgraph-resume:{thread_id}"
         await conn.execute("SELECT pg_advisory_lock(hashtextextended($1, 0))", key)
@@ -46,31 +41,21 @@ async def resume_lock(thread_id: str) -> AsyncIterator[None]:
 
 
 @asynccontextmanager
-async def checkpoint_store() -> AsyncIterator[AsyncSqliteSaver]:
-    path = Path(settings.LANGGRAPH_CHECKPOINT_DB)
-    if not path.is_absolute():
-        from shared.config import _REPO_ROOT
-
-        path = _REPO_ROOT / path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:
-        yield saver
+async def checkpoint_store() -> AsyncIterator[AsyncpgCheckpointSaver]:
+    yield await get_langgraph_saver()
 
 
 async def _mirror_checkpoint(checkpoint_id: str, thread_id: str, name: str) -> None:
     """Keep the existing runs/approval UI linked to LangGraph's durable store."""
     from shared.db import get_pool
 
-    try:
-        pool = get_pool()
-    except RuntimeError:
-        return  # Graph-only tests/scripts have no application database.
+    pool = get_pool()
     await pool.execute(
         """INSERT INTO workflow_checkpoints (checkpoint_id, workflow_name, payload, session_id)
            VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT (checkpoint_id) DO NOTHING""",
         checkpoint_id,
         name,
-        json.dumps({"framework": "langgraph", "thread_id": thread_id}),
+        json.dumps({"framework": "langgraph", "thread_id": thread_id, "storage": "postgres"}),
         thread_id,
     )
 

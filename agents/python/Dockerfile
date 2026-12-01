@@ -88,7 +88,7 @@ COPY review_sentiment/ review_sentiment/
 COPY pricing_promotions/ pricing_promotions/
 
 # Give non-root user ownership of the app directory (for uv cache + runtime)
-RUN mkdir -p /app/.claude/langgraph && chown -R agent:agent /app
+RUN chown -R agent:agent /app
 
 ENV AGENT_NAME=${AGENT_NAME}
 ENV AGENT_PORT=${AGENT_PORT}

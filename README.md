@@ -86,6 +86,20 @@ bash scripts/dev.sh
 
 请使用上述源码构建命令运行当前 LangGraph 实现。切换至 .NET 后端可使用 `./scripts/dev.ps1 -Dotnet` 或 `bash scripts/dev.sh --dotnet`。
 
+## PostgreSQL 工作流检查点
+
+LangGraph 的完整工作流状态、父检查点关系、中断和待执行写入均使用 PostgreSQL，复用应用的 `DATABASE_URL` 与 asyncpg 连接池。`LANGGRAPH_CHECKPOINT_SCHEMA` 默认为 `langgraph`；运行时不再使用 SQLite 或本地状态卷，数据库不可用时会报错。
+
+高金额退货仍在创建退货单之前暂停。恢复时从 PostgreSQL 读取状态，校验用户归属和最新检查点，并通过数据库锁控制并发恢复。数据库备份需同时包含业务审批表及完整图状态 schema。
+
+已有旧版暂停任务时，先停止旧工作流写入、备份旧文件及业务数据库，再在 `agents/python` 中执行只读导入：
+
+```bash
+uv run python -m shared.migrate_langgraph_sqlite --sqlite /path/to/old/checkpoints.sqlite
+```
+
+目标数据库取自 `DATABASE_URL`。导入保留线程、检查点、父关系和待执行写入；相同内容重复导入不重复写入，冲突时整体回滚。旧文件仅作为一次性导入来源，导入工具不修改或删除源文件。验证恢复成功后再切换新版本，不要提前删除旧状态卷。
+
 ## 本地开发与测试
 
 Python 开发使用 uv，前端开发使用 pnpm。数据库、Redis 和模型配置需与所运行的功能一致。
@@ -98,6 +112,8 @@ uv run pytest
 ```
 
 部分后端测试依赖 Docker / testcontainers 或额外的数据库配置；默认测试夹具和 LangGraph 专项测试分别覆盖不同运行时。真实模型评测需要配置模型密钥并产生 API 用量，离线回放用于验证固定输入下的流程。
+
+2026-12-01 PostgreSQL 迁移验证：源码后端回归 873 项通过，3 项真实模型调用测试未运行；发布副本的 LangGraph/检查点专项 38 项通过，使用真实隔离 PostgreSQL，覆盖新连接池恢复、并发审批、旧状态导入及冲突回滚。专项属于回归覆盖范围，不重复相加。
 
 ```bash
 # 从仓库根目录进入前端

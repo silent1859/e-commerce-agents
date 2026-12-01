@@ -18,6 +18,7 @@ import os
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -85,7 +86,7 @@ def database_url(postgres_container: PostgresContainer) -> str:
 @pytest_asyncio.fixture(scope="session")
 async def _schema_applied(database_url: str) -> None:
     """Apply the production schema from docker/postgres/init.sql once per session."""
-    sql = INIT_SQL.read_text()
+    sql = INIT_SQL.read_text(encoding="utf-8")
     conn = await asyncpg.connect(database_url)
     try:
         await conn.execute(sql)
@@ -121,6 +122,28 @@ async def clean_db(postgres_pool: asyncpg.Pool) -> AsyncGenerator[asyncpg.Pool, 
             names = ", ".join(f'"{row["tablename"]}"' for row in tables)
             await conn.execute(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE")
     yield postgres_pool
+
+
+@pytest_asyncio.fixture
+async def langgraph_checkpoint_db(
+    postgres_pool: asyncpg.Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncGenerator[asyncpg.Pool, None]:
+    """Real isolated checkpoint schema, sharing the app's real asyncpg pool."""
+    from shared import db
+    from shared.config import settings
+    from shared.langgraph_checkpoints import release_langgraph_savers
+
+    schema = "test_langgraph_" + uuid4().hex
+    monkeypatch.setattr(settings, "LANGGRAPH_CHECKPOINT_SCHEMA", schema)
+    monkeypatch.setattr(db, "_pool", postgres_pool)
+    try:
+        yield postgres_pool
+    finally:
+        release_langgraph_savers(postgres_pool)
+        # Only the freshly generated schema in the testcontainer is removed.
+        assert schema.startswith("test_langgraph_") and schema.removeprefix("test_langgraph_").isalnum()
+        await postgres_pool.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 
 
 # ─────────────────────── Redis fixture ───────────────────────────

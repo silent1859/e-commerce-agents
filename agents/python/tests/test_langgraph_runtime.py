@@ -1,6 +1,6 @@
-"""Exercise real LangGraph graphs and SQLite checkpoints with scripted models.
+"""Exercise real LangGraph graphs and PostgreSQL checkpoints with scripted models.
 
-No network, provider credentials, database mocks or Docker are required.
+No model provider credentials or database mocks; workflows use a real testcontainer.
 """
 
 from __future__ import annotations
@@ -63,9 +63,8 @@ class ScriptedModel:
 
 
 @pytest.fixture(autouse=True)
-def langgraph_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Any):
+def langgraph_config(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "AGENT_FRAMEWORK", "langgraph")
-    monkeypatch.setattr(settings, "LANGGRAPH_CHECKPOINT_DB", str(tmp_path / "checkpoints.sqlite"))
     monkeypatch.setattr(settings, "GROUNDING_MODE", "off")
     monkeypatch.setattr(settings, "COST_BUDGET_MODE", "off")
     monkeypatch.setattr(settings, "OUTPUT_MODERATION_MODE", "off")
@@ -244,7 +243,7 @@ def test_all_six_factories_select_langgraph(module: str, factory: str, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_parallel_research_has_real_fan_in() -> None:
+async def test_parallel_research_has_real_fan_in(langgraph_checkpoint_db: Any) -> None:
     started: set[str] = set()
     all_started = asyncio.Event()
 
@@ -323,12 +322,14 @@ async def pause_return(mode: LangGraphReturnReplaceMode) -> dict:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("approved", [True, False])
-async def test_durable_approval_before_mutation_and_new_instance_resume(approved: bool) -> None:
+async def test_durable_approval_before_mutation_and_new_instance_resume(
+    approved: bool, langgraph_checkpoint_db: Any
+) -> None:
     calls: list = []
     tools = return_tools(calls)
     paused = await pause_return(LangGraphReturnReplaceMode(tools))
     assert not calls
-    # New saver connection AND graph instance: no in-memory execution is reused.
+    # A new graph reads its state from Postgres, not a suspended Python stack.
     current_user_email.set("reviewer@example.com")
     current_user_role.set("admin")
     events = [
@@ -355,7 +356,7 @@ async def test_durable_approval_before_mutation_and_new_instance_resume(approved
 
 
 @pytest.mark.asyncio
-async def test_resume_rejects_other_user() -> None:
+async def test_resume_rejects_other_user(langgraph_checkpoint_db: Any) -> None:
     mode = LangGraphReturnReplaceMode(return_tools([]))
     paused = await pause_return(mode)
     current_user_email.set("bob@example.com")
@@ -499,7 +500,7 @@ async def test_startup_agent_recomposes_role_prompt_on_each_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_checkpoint_and_wrong_interrupt_do_not_execute() -> None:
+async def test_missing_checkpoint_and_wrong_interrupt_do_not_execute(langgraph_checkpoint_db: Any) -> None:
     calls: list = []
     mode = LangGraphReturnReplaceMode(return_tools(calls))
     paused = await pause_return(mode)

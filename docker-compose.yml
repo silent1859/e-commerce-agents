@@ -125,8 +125,6 @@ services:
         AGENT_NAME: orchestrator
         AGENT_PORT: 8080
     ports: ["8080:8080"]
-    volumes:
-      - langgraph-data:/app/.claude/langgraph
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -139,7 +137,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-gpt-4.1}
       AGENT_FRAMEWORK: ${AGENT_FRAMEWORK:-langgraph}
       LANGGRAPH_RECURSION_LIMIT: ${LANGGRAPH_RECURSION_LIMIT:-40}
-      LANGGRAPH_CHECKPOINT_DB: /app/.claude/langgraph/checkpoints.sqlite
+      LANGGRAPH_CHECKPOINT_SCHEMA: ${LANGGRAPH_CHECKPOINT_SCHEMA:-langgraph}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_KEY: ${AZURE_OPENAI_KEY:-}
@@ -365,4 +363,3 @@ services:
 
 volumes:
   pgdata:
-  langgraph-data:

@@ -30,5 +30,8 @@ async def close_db_pool() -> None:
     """Close the connection pool. Call in agent lifespan shutdown."""
     global _pool
     if _pool:
+        from shared.langgraph_checkpoints import release_langgraph_savers
+
+        release_langgraph_savers(_pool)
         await _pool.close()
         _pool = None

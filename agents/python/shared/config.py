@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     # Python execution engine. The original MAF backend is opt-in for comparison.
     AGENT_FRAMEWORK: str = Field(default="langgraph", pattern="^(langgraph|maf)$")
     LANGGRAPH_RECURSION_LIMIT: int = Field(default=40, ge=2, le=200)
-    LANGGRAPH_CHECKPOINT_DB: str = ".claude/langgraph/checkpoints.sqlite"
+    LANGGRAPH_CHECKPOINT_SCHEMA: str = Field(default="langgraph", pattern=r"^[a-z_][a-z0-9_]{0,62}$")
     # ── Database ────────────────────────────────────────────────────
     DATABASE_URL: str = "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents"
 
