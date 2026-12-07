@@ -220,7 +220,7 @@ jobs:
   publish-main:
     name: Publish :main images
     needs: [python-tests, mcp-package-tests, dotnet-tests, web-tests]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGES == 'true'
     permissions:
       contents: read
       packages: write

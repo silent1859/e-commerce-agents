@@ -41,6 +41,7 @@ concurrency:
 jobs:
   cleanup:
     name: Prune ${{ matrix.package }}
+    if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_IMAGES == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -66,8 +67,8 @@ jobs:
       - name: Prune old versions of ${{ matrix.package }}
         uses: actions/delete-package-versions@v5
         with:
-          owner: nitin27may
-          package-name: e-commerce-agents/${{ matrix.package }}
+          owner: ${{ github.repository_owner }}
+          package-name: ${{ github.event.repository.name || 'e-commerce-agents' }}/${{ matrix.package }}
           package-type: container
           # Keep a generous window. Twenty versions is roughly a month of
           # commits on main, which is long enough to bisect a regression back

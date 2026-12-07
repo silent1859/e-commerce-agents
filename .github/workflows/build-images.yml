@@ -77,7 +77,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_BASE: ghcr.io/nitin27may/e-commerce-agents
 
 jobs:
   build:
@@ -210,7 +209,8 @@ jobs:
       - name: Derive image tags
         id: meta
         run: |
-          IMAGE_NAME="${{ env.IMAGE_BASE }}/${{ matrix.image }}"
+          IMAGE_BASE="${{ env.REGISTRY }}/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_NAME="${IMAGE_BASE}/${{ matrix.image }}"
           echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
 
           if [[ "${{ inputs.tag_mode }}" == "release" ]]; then
@@ -271,7 +271,7 @@ jobs:
           # Without these, each GHCR package page renders empty instead of
           # showing the repository README and the MIT licence.
           labels: |
-            org.opencontainers.image.source=https://github.com/nitin27may/e-commerce-agents
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.title=${{ matrix.image }}
             org.opencontainers.image.revision=${{ github.sha }}

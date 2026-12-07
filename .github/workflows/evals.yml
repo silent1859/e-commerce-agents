@@ -87,6 +87,7 @@ jobs:
         ports: ["6379:6379"]
 
     env:
+      AGENT_FRAMEWORK: maf
       LLM_PROVIDER: replay
       REPLAY_FIXTURES_DIR: evals/fixtures/replay
 
