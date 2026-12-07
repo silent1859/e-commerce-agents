@@ -1,138 +1,89 @@
-# E-Commerce Agents 多智能体电商平台
+# E-Commerce Agents
 
-面向购物咨询与售后处理的多智能体应用。用户通过多轮对话搜索和比较商品、查询订单、了解价格与库存，并在需要时发起退货审批；系统展示回答内容、工具调用及任务执行进度。
+一个面向购物咨询和售后的多智能体商城。用户可以在聊天里描述购物需求、比较商品、查询订单和发起退货。系统通过商品卡片和执行时间线展示推荐结果及工具调用。
 
-当前 Python 后端默认使用 **LangGraph + LangChain**，通过 FastAPI 提供接口，使用 A2A HTTP 消息协作，并以 MySQL 8.4 和 Redis 支撑检索、会话与请求限流。前端基于 Next.js 和 React。
+![商城 Agent 的商品推荐演示](docs/images/flow-product-search.png)
 
-## 主要功能
+## 可以做什么
 
-- **多智能体协作**：总调度 Agent 与商品、订单、价格、评价、库存等专业 Agent 协作，支持工具调度、交接、购前调研、退换货和讨论等模式。
-- **商品混合检索**：使用 MySQL 全文索引与向量余弦检索，通过 RRF 融合词法与语义排名，支持 BGE-M3。
-- **购前调研**：并行查询商品评价、库存及价格信息，汇总后形成购买建议。
-- **人工审批与任务恢复**：高金额退货在执行前进入审批，结合任务检查点与持久化状态继续处理。
-- **流式交互与会话**：通过 SSE 展示回答、工具执行及审批事件，支持会话历史、多轮追问和用户隔离。
-- **工程支持**：包含请求限流、身份认证、日志与遥测，以及后端测试、前端测试和离线回放用例。
+- **在对话里找商品。** 输入「适合长途飞行的头戴式降噪耳机」，商品发现 Agent 可以调用混合检索，结合商品文字和语义向量召回候选。
+- **做购买前调研。** 编排器通过 A2A 调用商品、价格、评价和库存等专业 Agent。购前工作流可以并行收集信息，再汇总成购买建议。
+- **查订单和处理退货。** 订单查询按登录用户隔离。需要人工审批的退货流程可以暂停，审批后从 MySQL 检查点恢复。
+- **查看 Agent 执行过程。** SSE 流式返回回答、商品卡片和工具步骤。会话与执行记录写入 MySQL。
 
-## 技术栈
+## 架构
 
-| 模块 | 技术 |
-| --- | --- |
-| Python Agent | Python 3.12+、LangGraph、LangChain；支持 MAF 运行时 |
-| 服务接口 | FastAPI、SSE、A2A HTTP |
-| 数据与检索 | MySQL 8.4、Redis |
-| Web 前端 | Next.js 16、React 19、TypeScript、Tailwind CSS |
-| 模型服务 | OpenAI、Azure OpenAI、兼容 OpenAI 的接口 |
-| .NET 后端 | .NET 10、ASP.NET Core、Microsoft Agent Framework |
-| 开发部署 | Docker Compose、uv、pnpm、pytest、Vitest、Playwright |
-
-## 目录结构
-
-```text
-agents/
-  python/
-    orchestrator/            # 调度入口、业务接口与编排模式
-    product_discovery/      # 商品搜索与比较
-    order_management/       # 订单与售后工具
-    pricing_promotions/     # 价格与促销
-    review_sentiment/       # 评价与情感分析
-    inventory_fulfillment/  # 库存与配送
-    auth_server/            # 可选 OAuth 服务
-    shared/                 # Agent 运行时、模型、会话及通用能力
-    config/prompts/         # YAML 提示词
-    packages/               # MCP 服务包
-    workflows/              # MAF 工作流
-    tests/                  # 后端测试
-    evals/                  # 评测代码及回放夹具
-  dotnet/                   # .NET 后端与测试
-web/
-  src/                      # 页面、组件及接口客户端
-  public/                   # 前端静态资源
-  e2e/                      # Playwright 测试
-docker/mysql/init.sql    # 数据库初始化
-scripts/                   # 启动、数据初始化及检查脚本
-docker-compose.yml         # Python 完整服务编排
-docker-compose.dotnet.yml  # .NET 服务编排
+```mermaid
+flowchart LR
+    Web[Next.js 商城] --> API[FastAPI 编排服务]
+    API -->|A2A HTTP| Agents[商品、订单、价格、评价、库存 Agent]
+    API -->|聊天限流| Redis[Redis]
+    API -->|会话、审批、检查点| DB[(MySQL 8.4)]
+    Agents -->|业务查询与商品检索| DB
+    Agents -->|查询向量| BGE[BGE-M3]
+    Sync[后台向量同步] -->|读取商品和写入向量| DB
+    Sync -->|商品向量| BGE
 ```
 
-本仓库保留应用源码、运行配置、依赖锁文件、测试及必要资源；教程文章、学习笔记、本地环境、日志和构建产物不在上传范围内。
+Python 后端默认使用 **LangGraph + LangChain** 运行智能体和业务工作流。聊天模型支持 OpenAI、Azure OpenAI 和 OpenAI 兼容服务。仓库还保留 Python MAF 与 .NET 10 后端作为对照实现。
 
-## 从源码启动
+商品混合检索在 MySQL 中通过 `ngram FULLTEXT` 获取词法排名，通过 BGE-M3 的 1024 维向量计算精确余弦排名，再用 RRF 融合。后台同步进程会检查新增与编辑过的在售商品，写入前校验商品内容是否仍然一致。聊天记录、Agent 记忆、工作流检查点及商品向量由 MySQL 持久化。Redis 用于聊天接口的滑动窗口限流。
 
-安装 Docker Desktop（或 Docker Engine 与 Compose 插件），并准备支持工具调用的模型服务。以下命令在仓库根目录执行。
+## 本地启动
 
-### Windows PowerShell
-
-```powershell
-git clone https://github.com/silent1859/e-commerce-agents.git
-cd e-commerce-agents
-Copy-Item .env.minimal .env
-# 编辑 .env，填写自己的 OPENAI_API_KEY；按需设置 LLM_MODEL、LLM_BASE_URL。
-./scripts/dev.ps1
-```
-
-### Linux 与 macOS
+需要 Docker 与 Compose，以及一个支持工具调用的聊天模型。以下命令在仓库根目录执行。
 
 ```bash
 git clone https://github.com/silent1859/e-commerce-agents.git
 cd e-commerce-agents
 cp .env.minimal .env
-# 编辑 .env，填写自己的模型配置。
-bash scripts/dev.sh
 ```
 
-启动脚本会从当前源码构建镜像、初始化示例数据并启动服务。访问 [http://localhost:3000](http://localhost:3000)。初始化后的演示用户为 `alice.johnson@gmail.com`，密码为 `customer123`。
-
-`.env.minimal` 提供最小配置，`.env.example` 提供完整配置项。默认 `AGENT_FRAMEWORK=langgraph`；设置为 `maf` 可切换至 MAF 运行时。`LLM_PROVIDER=openai` 时可用 `LLM_BASE_URL` 配置兼容服务地址。
-
-请使用上述源码构建命令运行当前 LangGraph 实现。切换至 .NET 后端可使用 `./scripts/dev.ps1 -Dotnet` 或 `bash scripts/dev.sh --dotnet`。
-
-## MySQL 工作流检查点
-
-LangGraph 的完整工作流状态、父检查点关系、中断和待执行写入均写入 MySQL，复用应用的 `DATABASE_URL` 和异步连接池。`LANGGRAPH_CHECKPOINT_SCHEMA` 默认为 `langgraph`；运行时不再使用 SQLite 或本地状态卷，数据库不可用时会报错。
-
-高金额退货仍在创建退货单之前暂停。恢复时从 MySQL 读取状态，校验用户归属和最新检查点，并通过数据库锁控制并发恢复。数据库备份需同时包含业务审批表及 `langgraph_checkpoints`、`langgraph_writes` 图状态表。
-
-已有旧版暂停任务时，先停止旧工作流写入、备份旧文件及业务数据库，再在 `agents/python` 中执行只读导入：
+Windows PowerShell 可以用 `Copy-Item .env.minimal .env`。在 `.env` 中设置模型名和对应密钥。如果使用 DeepSeek 或其他 OpenAI 兼容服务，设置 `LLM_PROVIDER=openai`，并填写该服务的 `LLM_BASE_URL` 和 `LLM_MODEL`。
 
 ```bash
-uv run python -m shared.migrate_langgraph_sqlite --sqlite /path/to/old/checkpoints.sqlite
+docker compose -f docker-compose.demo.yml up --build
 ```
 
-目标数据库取自 `DATABASE_URL`。导入保留线程、检查点、父关系和待执行写入；相同内容重复导入不重复写入，冲突时整体回滚。旧文件仅作为一次性导入来源，导入工具不修改或删除源文件。验证恢复成功后再切换新版本，不要提前删除旧状态卷。
+启动后打开 [商城](http://localhost:3000)。本地种子数据包含演示商品、库存和订单，可用 `alice.johnson@gmail.com` / `customer123` 登录演示环境。
 
-## 本地开发与测试
+### 启用本地 BGE-M3
 
-Python 开发使用 uv，前端开发使用 pnpm。数据库、Redis 和模型配置需与所运行的功能一致。
+按[模型准备步骤](docs/mysql-migration.md#启动本地-bge-m3)准备权重，然后在宿主机启动服务。
 
 ```bash
-# Python 依赖与测试
+uv run --script agents/python/product_discovery/bge_server.py --model-dir "path/to/bge-m3"
+```
+
+在 `.env` 中设置 `EMBEDDING_MODEL=BAAI/bge-m3`。Docker Desktop 内的应用使用 `EMBEDDING_BASE_URL=http://host.docker.internal:8000/v1`。宿主机上的同步进程使用 `http://127.0.0.1:8000/v1`，可在其启动终端覆盖该环境变量。
+
+```bash
+uv run --project agents/python -m product_discovery.embedding_sync
+```
+
+同步进程默认每轮间隔 10 秒。追加 `--once` 可以同步一轮并退出。已有 MySQL 库应先启动一次同步器补齐商品向量的版本列，再部署当前搜索代码。
+
+## 开发与验证
+
+```bash
 cd agents/python
 uv sync --all-packages --extra dev
 uv run pytest
 ```
 
-部分后端测试依赖 Docker / testcontainers 或额外的数据库配置；默认测试夹具和 LangGraph 专项测试分别覆盖不同运行时。真实模型评测需要配置模型密钥并产生 API 用量，离线回放用于验证固定输入下的流程。
+部分后端测试使用 Docker 启动隔离 MySQL。前端使用 pnpm，在 `web` 目录执行 `pnpm install --frozen-lockfile`、`pnpm test` 和 `pnpm lint`。
 
-2026-12-01 的 PostgreSQL 版本历史验证：源码后端回归 873 项通过，3 项真实模型调用测试未运行；发布副本的 LangGraph/检查点专项 38 项通过，使用真实隔离 PostgreSQL，覆盖新连接池恢复、并发审批、旧状态导入及冲突回滚。专项属于回归覆盖范围，不重复相加。
+本地演示已验证登录、令牌刷新、订单隔离、50 件演示商品的向量同步及 Agent 聊天推荐路径。[查看验收记录](docs/mysql-migration-discussion.md#本地演示验收)
 
-```bash
-# 从仓库根目录进入前端
-cd web
-pnpm install --frozen-lockfile
-pnpm dev
+## 阅读源码
 
-# 单元测试与检查
-pnpm test
-pnpm lint
-pnpm exec tsc --noEmit
-
-# 端到端测试需要应用服务已启动，并安装浏览器
-pnpm exec playwright install chromium
-pnpm exec playwright test
-```
-
-## 许可证
+| 入口 | 内容 |
+| --- | --- |
+| [项目介绍与源码导读](项目实现详解/README.md) | 从一条商城聊天请求读到工具、检索、流式返回和工作流。 |
+| [Python 编排服务](agents/python/orchestrator) | HTTP 接口、Agent 调度及工作流模式。 |
+| [商品发现 Agent](agents/python/product_discovery) | 商品工具、混合检索、本地 BGE 和后台同步。 |
+| [MySQL 初始化](docker/mysql/init.sql) | 商城业务表、全文索引、会话与检查点。 |
+| [MySQL 迁移与配置](docs/mysql-migration.md) | 演示库启动、旧库导入、BGE 和同步配置。 |
+| [LangGraph 迁移说明](docs/langgraph-migration.md) | 图执行、检查点与中断恢复。 |
 
 采用 [MIT License](LICENSE)。
-
-如需从旧 PostgreSQL 保留订单、会话或审批记录，见 [MySQL 迁移与 BGE 配置](docs/mysql-migration.md)。
