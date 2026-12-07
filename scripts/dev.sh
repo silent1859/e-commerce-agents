@@ -78,7 +78,7 @@ print_summary() {
     echo -e "${BOLD}${CYAN}============================================================${NC}"
     echo ""
     echo -e "  ${BOLD}Infrastructure${NC}"
-    echo -e "    PostgreSQL        http://localhost:5432"
+    echo -e "    MySQL        localhost:3306"
     echo -e "    Redis             http://localhost:6379"
     echo -e "    ${GREEN}Aspire Dashboard  http://localhost:18888${NC}"
     echo ""
@@ -122,7 +122,7 @@ for arg in "$@"; do
             echo "Usage: ./scripts/dev.sh [OPTIONS]"
             echo ""
             echo "Options:"
-            echo "  --demo        Pull prebuilt images from GHCR instead of building"
+            echo "  --demo        Build and start the demo stack"
             echo "  --clean       Remove volumes and rebuild from scratch"
             echo "  --seed-only   Re-run seeder against existing DB"
             echo "  --infra-only  Start db + redis + aspire only"
@@ -131,8 +131,6 @@ for arg in "$@"; do
             echo "  --help        Show this help"
             echo ""
             echo "  --demo is the fast path: no local build, one command, ~2 minutes."
-            echo "  Override the image tag with IMAGE_TAG (default: latest):"
-            echo "    IMAGE_TAG=main ./scripts/dev.sh --demo"
             echo ""
             echo "  Only one stack runs at a time — they publish the same ports."
             echo "  --switch is the clean way to change: ./scripts/dev.sh --dotnet --switch"
@@ -148,7 +146,7 @@ done
 # --demo pulls release images; --dotnet targets a stack built from source. There
 # is no .NET demo image set, so the combination has no meaning.
 if [ "$DEMO" = true ] && [ "$DOTNET" = true ]; then
-    error "--demo and --dotnet cannot be combined (no prebuilt .NET images are published)"
+    error "--demo uses the Python stack. Use --dotnet for the .NET stack."
     exit 1
 fi
 
@@ -166,7 +164,6 @@ if [ "$DOTNET" = true ]; then
     COMPOSE=(docker compose -f docker-compose.dotnet.yml)
     APP_PROFILES=(--profile seed --profile agents --profile mcp --profile frontend)
     RUN_PROFILES=(--profile agents --profile mcp --profile frontend)
-    PGDATA_VOLUME_PATTERN='pgdata-dotnet$'
     THIS_STACK="e-commerce-agents-dotnet"
     OTHER_STACK="e-commerce-agents"
     OTHER_STACK_LABEL="Python"
@@ -175,7 +172,6 @@ else
     COMPOSE=(docker compose)
     APP_PROFILES=(--profile seed --profile agents --profile frontend)
     RUN_PROFILES=(--profile agents --profile frontend)
-    PGDATA_VOLUME_PATTERN='_pgdata$'
     THIS_STACK="e-commerce-agents"
     OTHER_STACK="e-commerce-agents-dotnet"
     OTHER_STACK_LABEL=".NET"
@@ -202,7 +198,7 @@ fi
 
 # ── One stack at a time ──────────────────────────────────────
 #
-# The Python and .NET stacks publish the same host ports (3000, 5432, 6379,
+# The Python and .NET stacks publish the same host ports (3000, 3306, 6379,
 # 8080-8085, 8090, 18888), so they cannot run simultaneously. That is a
 # deliberate choice, not a limitation to work around: running both would need a
 # second published port set, and every host-published port here is already
@@ -275,28 +271,8 @@ fi
 # Keeping it separate means --demo cannot destabilise the from-source path.
 
 if [ "$DEMO" = true ]; then
-    DEMO_COMPOSE=(docker compose -f docker-compose.demo.yml)
-    TAG="${IMAGE_TAG:-latest}"
-
-    step "Demo mode — pulling prebuilt images (tag: ${TAG})"
-    info "No local build. Images come from ghcr.io/nitin27may/e-commerce-agents"
-
-    if ! IMAGE_TAG="$TAG" "${DEMO_COMPOSE[@]}" pull; then
-        error "Could not pull one or more images."
-        echo ""
-        echo "  Most likely causes:"
-        echo "    - The tag does not exist yet. Check https://github.com/nitin27may/e-commerce-agents/pkgs/container/e-commerce-agents%2Forchestrator"
-        echo "    - A package is still private. Anonymous pulls fail with an auth error"
-        echo "      that reads like a network problem — see docs/releasing.md."
-        echo ""
-        echo "  To build from source instead, drop the --demo flag:"
-        echo "    ./scripts/dev.sh"
-        exit 1
-    fi
-    success "Images pulled"
-
-    step "Starting the stack"
-    IMAGE_TAG="$TAG" "${DEMO_COMPOSE[@]}" up -d
+    step "Building and starting the demo stack"
+    docker compose -f docker-compose.demo.yml up --build -d
 
     wait_for_http "Orchestrator" "http://localhost:8080/health" 120
     wait_for_http "Frontend" "http://localhost:3000" 120
@@ -307,6 +283,13 @@ if [ "$DEMO" = true ]; then
     exit 0
 fi
 
+assert_database_schema() {
+    if ! "${COMPOSE[@]}" exec -T db sh -c 'MYSQL_PWD=ecommerce_secret mysql -h 127.0.0.1 -u ecommerce ecommerce_agents -Nse "SELECT cosine_similarity(JSON_ARRAY(1), JSON_ARRAY(1))"' | grep -qx 1; then
+        warn "MySQL schema check failed. See docs/mysql-migration.md."
+        exit 1
+    fi
+}
+
 # ── Seed Only ─────────────────────────────────────────────────
 
 if [ "$SEED_ONLY" = true ]; then
@@ -314,19 +297,10 @@ if [ "$SEED_ONLY" = true ]; then
 
     # Ensure infra is running
     "${COMPOSE[@]}" up -d db redis aspire
-    wait_for_health "PostgreSQL" "${COMPOSE[*]} exec db pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents" 60
+    wait_for_health "MySQL" "${COMPOSE[*]} exec db mysqladmin ping -h 127.0.0.1 --silent" 60
     wait_for_health "Redis" "${COMPOSE[*]} exec redis redis-cli ping"
 
-    # Verify DB credentials work (catches stale volumes)
-    if ! "${COMPOSE[@]}" exec -T db sh -c 'PGPASSWORD=ecommerce_secret psql -h 127.0.0.1 -U ecommerce -d ecommerce_agents -c "SELECT 1"' > /dev/null 2>&1; then
-        warn "Database auth failed — stale Docker volume. Reinitializing..."
-        "${COMPOSE[@]}" stop db
-        "${COMPOSE[@]}" rm -f db
-        docker volume ls -q | grep "$PGDATA_VOLUME_PATTERN" | xargs docker volume rm 2>/dev/null || true
-        "${COMPOSE[@]}" up -d db
-        wait_for_health "PostgreSQL" "${COMPOSE[*]} exec db pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents" 60
-        success "Database reinitialized with correct credentials"
-    fi
+    assert_database_schema
 
     "${COMPOSE[@]}" --profile seed run --rm seeder
     success "Seeder complete"
@@ -352,50 +326,10 @@ fi
 step "Starting infrastructure (db, redis, aspire)"
 "${COMPOSE[@]}" up -d db redis aspire
 
-wait_for_health "PostgreSQL" "${COMPOSE[*]} exec db pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents" 60
+wait_for_health "MySQL" "${COMPOSE[*]} exec db mysqladmin ping -h 127.0.0.1 --silent" 60
 wait_for_health "Redis" "${COMPOSE[*]} exec redis redis-cli ping"
 
-# Verify DB credentials work (catches stale volumes with old passwords)
-if ! "${COMPOSE[@]}" exec -T db sh -c 'PGPASSWORD=ecommerce_secret psql -h 127.0.0.1 -U ecommerce -d ecommerce_agents -c "SELECT 1"' > /dev/null 2>&1; then
-    warn "Database auth failed — stale Docker volume detected. Reinitializing..."
-    "${COMPOSE[@]}" stop db
-    "${COMPOSE[@]}" rm -f db
-    docker volume ls -q | grep "$PGDATA_VOLUME_PATTERN" | xargs docker volume rm 2>/dev/null || true
-    "${COMPOSE[@]}" up -d db
-    wait_for_health "PostgreSQL" "${COMPOSE[*]} exec db pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents" 60
-    success "Database reinitialized with correct credentials"
-fi
-
-# Verify the SCHEMA matches, not just the credentials.
-#
-# A volume can authenticate perfectly and still carry a schema from before the
-# last init.sql change. That is the more common way to land here — pulling new
-# commits and restarting the same stack, rather than switching stacks — and it
-# is far nastier than an auth failure, because nothing errors. Search just
-# quietly returns nothing and the agent says "I couldn't find any", which reads
-# like an empty catalogue rather than a broken index.
-#
-# products.search_vector is the canary: it arrived with the v1.2.0 full-text
-# search work, so any volume predating that lacks it. Hardcoded on purpose —
-# deriving the check from init.sql would be clever and would drift.
-if ! "${COMPOSE[@]}" exec -T db sh -c 'PGPASSWORD=ecommerce_secret psql -h 127.0.0.1 -U ecommerce -d ecommerce_agents -tAc "SELECT 1 FROM information_schema.columns WHERE table_name = '"'"'products'"'"' AND column_name = '"'"'search_vector'"'"'"' 2>/dev/null | grep -q 1; then
-    echo ""
-    warn "Database schema is out of date — products.search_vector is missing."
-    echo ""
-    echo "  Your Postgres volume predates the full-text search change. The stack will"
-    echo "  start and look healthy, and every product search will silently return"
-    echo "  nothing. Refusing to start into that."
-    echo ""
-    echo "  Two ways forward:"
-    echo ""
-    echo "    Recreate the volume (loses local data, reseeds from scratch):"
-    echo "      ./scripts/dev.sh --clean"
-    echo ""
-    echo "    Or apply the schema in place, keeping your data:"
-    echo "      docker compose exec -T db psql -U ecommerce -d ecommerce_agents < docker/postgres/init.sql"
-    echo ""
-    exit 1
-fi
+assert_database_schema
 
 success "Infrastructure is ready"
 

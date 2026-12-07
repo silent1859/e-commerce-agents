@@ -2,12 +2,12 @@
 
 面向购物咨询与售后处理的多智能体应用。用户通过多轮对话搜索和比较商品、查询订单、了解价格与库存，并在需要时发起退货审批；系统展示回答内容、工具调用及任务执行进度。
 
-当前 Python 后端默认使用 **LangGraph + LangChain**，通过 FastAPI 提供接口，使用 A2A HTTP 消息协作，并以 PostgreSQL、pgvector 和 Redis 支撑检索、会话与请求限流。前端基于 Next.js 和 React。
+当前 Python 后端默认使用 **LangGraph + LangChain**，通过 FastAPI 提供接口，使用 A2A HTTP 消息协作，并以 MySQL 8.4 和 Redis 支撑检索、会话与请求限流。前端基于 Next.js 和 React。
 
 ## 主要功能
 
 - **多智能体协作**：总调度 Agent 与商品、订单、价格、评价、库存等专业 Agent 协作，支持工具调度、交接、购前调研、退换货和讨论等模式。
-- **商品混合检索**：结合 PostgreSQL 全文检索与 pgvector 向量检索，融合关键词和语义匹配结果。
+- **商品混合检索**：使用 MySQL 全文索引与向量余弦检索，通过 RRF 融合词法与语义排名，支持 BGE-M3。
 - **购前调研**：并行查询商品评价、库存及价格信息，汇总后形成购买建议。
 - **人工审批与任务恢复**：高金额退货在执行前进入审批，结合任务检查点与持久化状态继续处理。
 - **流式交互与会话**：通过 SSE 展示回答、工具执行及审批事件，支持会话历史、多轮追问和用户隔离。
@@ -19,7 +19,7 @@
 | --- | --- |
 | Python Agent | Python 3.12+、LangGraph、LangChain；支持 MAF 运行时 |
 | 服务接口 | FastAPI、SSE、A2A HTTP |
-| 数据与检索 | PostgreSQL 16、pgvector、Redis |
+| 数据与检索 | MySQL 8.4、Redis |
 | Web 前端 | Next.js 16、React 19、TypeScript、Tailwind CSS |
 | 模型服务 | OpenAI、Azure OpenAI、兼容 OpenAI 的接口 |
 | .NET 后端 | .NET 10、ASP.NET Core、Microsoft Agent Framework |
@@ -48,7 +48,7 @@ web/
   src/                      # 页面、组件及接口客户端
   public/                   # 前端静态资源
   e2e/                      # Playwright 测试
-docker/postgres/init.sql    # 数据库初始化
+docker/mysql/init.sql    # 数据库初始化
 scripts/                   # 启动、数据初始化及检查脚本
 docker-compose.yml         # Python 完整服务编排
 docker-compose.dotnet.yml  # .NET 服务编排
@@ -86,11 +86,11 @@ bash scripts/dev.sh
 
 请使用上述源码构建命令运行当前 LangGraph 实现。切换至 .NET 后端可使用 `./scripts/dev.ps1 -Dotnet` 或 `bash scripts/dev.sh --dotnet`。
 
-## PostgreSQL 工作流检查点
+## MySQL 工作流检查点
 
-LangGraph 的完整工作流状态、父检查点关系、中断和待执行写入均使用 PostgreSQL，复用应用的 `DATABASE_URL` 与 asyncpg 连接池。`LANGGRAPH_CHECKPOINT_SCHEMA` 默认为 `langgraph`；运行时不再使用 SQLite 或本地状态卷，数据库不可用时会报错。
+LangGraph 的完整工作流状态、父检查点关系、中断和待执行写入均写入 MySQL，复用应用的 `DATABASE_URL` 和异步连接池。`LANGGRAPH_CHECKPOINT_SCHEMA` 默认为 `langgraph`；运行时不再使用 SQLite 或本地状态卷，数据库不可用时会报错。
 
-高金额退货仍在创建退货单之前暂停。恢复时从 PostgreSQL 读取状态，校验用户归属和最新检查点，并通过数据库锁控制并发恢复。数据库备份需同时包含业务审批表及完整图状态 schema。
+高金额退货仍在创建退货单之前暂停。恢复时从 MySQL 读取状态，校验用户归属和最新检查点，并通过数据库锁控制并发恢复。数据库备份需同时包含业务审批表及 `langgraph_checkpoints`、`langgraph_writes` 图状态表。
 
 已有旧版暂停任务时，先停止旧工作流写入、备份旧文件及业务数据库，再在 `agents/python` 中执行只读导入：
 
@@ -113,7 +113,7 @@ uv run pytest
 
 部分后端测试依赖 Docker / testcontainers 或额外的数据库配置；默认测试夹具和 LangGraph 专项测试分别覆盖不同运行时。真实模型评测需要配置模型密钥并产生 API 用量，离线回放用于验证固定输入下的流程。
 
-2026-12-01 PostgreSQL 迁移验证：源码后端回归 873 项通过，3 项真实模型调用测试未运行；发布副本的 LangGraph/检查点专项 38 项通过，使用真实隔离 PostgreSQL，覆盖新连接池恢复、并发审批、旧状态导入及冲突回滚。专项属于回归覆盖范围，不重复相加。
+2026-12-01 的 PostgreSQL 版本历史验证：源码后端回归 873 项通过，3 项真实模型调用测试未运行；发布副本的 LangGraph/检查点专项 38 项通过，使用真实隔离 PostgreSQL，覆盖新连接池恢复、并发审批、旧状态导入及冲突回滚。专项属于回归覆盖范围，不重复相加。
 
 ```bash
 # 从仓库根目录进入前端
@@ -134,3 +134,5 @@ pnpm exec playwright test
 ## 许可证
 
 采用 [MIT License](LICENSE)。
+
+如需从旧 PostgreSQL 保留订单、会话或审批记录，见 [MySQL 迁移与 BGE 配置](docs/mysql-migration.md)。

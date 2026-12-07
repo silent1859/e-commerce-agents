@@ -108,11 +108,11 @@ public static class HitlRoutes
         //
         // A single atomic pending -> processing transition means only one
         // caller ever reaches the executor.
-        var claimed = await conn.QueryFirstOrDefaultAsync(
-            @"UPDATE tool_approval_requests
+        var claimed = await conn.UpdateAndFetchAsync(
+                    @"UPDATE tool_approval_requests
               SET status = 'processing'
-              WHERE id = @id AND status = 'pending'
-              RETURNING id, user_email, tool_name, tool_input",
+              WHERE id = @id AND status = 'pending'",
+                    "SELECT id, user_email, tool_name, tool_input FROM tool_approval_requests WHERE id = @id",
             new { id = reqId }
         );
 
@@ -145,7 +145,7 @@ public static class HitlRoutes
         await conn.ExecuteAsync(
             @"UPDATE tool_approval_requests
               SET status = 'executed', admin_note = @note, approved_by = @admin,
-                  execution_result = @result::jsonb, resolved_at = NOW()
+                  execution_result = @result, resolved_at = NOW()
               WHERE id = @id AND status = 'processing'",
             new
             {

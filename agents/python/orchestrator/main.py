@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from asyncpg.exceptions import ForeignKeyViolationError
+from ecommerce_db import IntegrityError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -62,12 +62,12 @@ app.add_middleware(
 app.include_router(router)
 
 
-@app.exception_handler(ForeignKeyViolationError)
-async def stale_user_handler(request: Request, exc: ForeignKeyViolationError) -> JSONResponse:
+@app.exception_handler(IntegrityError)
+async def stale_user_handler(request: Request, exc: IntegrityError) -> JSONResponse:
     # JWT carries a user_id that's no longer in the users table — typically
     # after a DB reseed. Map to 401 so the frontend clears its token.
     detail = str(exc)
-    if "user_id" in detail:
+    if exc.args[0] == 1452 and "FOREIGN KEY (`user_id`)" in detail:
         logger.warning("stale_jwt.fk_violation path=%s", request.url.path)
         return JSONResponse(
             status_code=401,

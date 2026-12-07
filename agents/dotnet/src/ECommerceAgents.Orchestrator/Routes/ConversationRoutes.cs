@@ -81,7 +81,7 @@ public static class ConversationRoutes
             role = (string)m.role,
             content = (string)m.content,
             agent_name = (string?)m.agent_name,
-            agents_involved = (m.agents_involved as string[])?.ToList() ?? new List<string>(),
+            agents_involved = JsonColumns.StringArray((string?)m.agents_involved)?.ToList() ?? new List<string>(),
             metadata = ParseJsonObject(m.metadata),
             tokens_in = Convert.ToInt32(m.tokens_in ?? 0),
             tokens_out = Convert.ToInt32(m.tokens_out ?? 0),
@@ -122,13 +122,13 @@ public static class ConversationRoutes
     // ─────────────────────── helpers ─────────────────────────
 
     /// <summary>
-    /// Deserializes the JSONB <c>messages.metadata</c> column into a real
-    /// object — Dapper/Npgsql return JSONB as a raw string, so returning it
+    /// Deserializes the JSON <c>messages.metadata</c> column into a real
+    /// object — Dapper/MySqlConnector return JSON as a raw string, so returning it
     /// unparsed (as the previous <c>(m.metadata as string) ?? "{}"</c> did)
     /// serializes as a quoted JSON *string* in the response instead of a
     /// nested object, unlike Python's <c>m["metadata"] or {}</c>. Matches the
     /// same pattern <see cref="CartRoutes"/>'s <c>ParseJson</c> already uses
-    /// for other JSONB columns.
+    /// for other JSON columns.
     /// </summary>
     private static Dictionary<string, JsonElement> ParseJsonObject(object? raw)
     {

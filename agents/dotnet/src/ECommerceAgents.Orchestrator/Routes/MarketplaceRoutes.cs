@@ -50,9 +50,9 @@ public static class MarketplaceRoutes
             icon = (string?)r.icon,
             status = (string?)r.status,
             version = (string?)r.version,
-            capabilities = (r.capabilities as string[])?.ToList() ?? new List<string>(),
+            capabilities = JsonColumns.StringArray((string?)r.capabilities)?.ToList() ?? new List<string>(),
             requires_approval = (bool)r.requires_approval,
-            allowed_roles = (r.allowed_roles as string[])?.ToList() ?? new List<string>(),
+            allowed_roles = JsonColumns.StringArray((string?)r.allowed_roles)?.ToList() ?? new List<string>(),
         }).ToList();
 
         return Results.Ok(result);
@@ -115,10 +115,8 @@ public static class MarketplaceRoutes
                   VALUES (@u, @n, @r)",
                 new { u = userId, n = body.AgentName, r = body.RoleRequested }
             );
-            var rowId = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO access_requests (user_id, agent_name, role_requested, use_case, status, resolved_at)
-                  VALUES (@u, @n, @r, @c, 'approved', NOW())
-                  RETURNING id",
+            var rowId = await conn.InsertAsync(@"INSERT INTO access_requests (id, user_id, agent_name, role_requested, use_case, status, resolved_at)
+                  VALUES (@insertId, @u, @n, @r, @c, 'approved', NOW())",
                 new { u = userId, n = body.AgentName, r = body.RoleRequested, c = body.UseCase }
             );
             return Results.Ok(new
@@ -130,10 +128,8 @@ public static class MarketplaceRoutes
             });
         }
 
-        var pendingId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO access_requests (user_id, agent_name, role_requested, use_case)
-              VALUES (@u, @n, @r, @c)
-              RETURNING id",
+        var pendingId = await conn.InsertAsync(@"INSERT INTO access_requests (id, user_id, agent_name, role_requested, use_case)
+              VALUES (@insertId, @u, @n, @r, @c)",
             new { u = userId, n = body.AgentName, r = body.RoleRequested, c = body.UseCase }
         );
 

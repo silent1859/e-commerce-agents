@@ -10,7 +10,7 @@
  *   3. The orchestration graph animating node-by-node from live SSE events
  *   4. A workflow pausing on its human-in-the-loop gate
  *   5. The pending approval on /runs
- *   6. Approve, and the run resuming from a real Postgres checkpoint
+ *   6. Approve, and the run resuming from a real MySQL checkpoint
  *
  * Requires the full stack running with a live LLM key:
  *   ./scripts/dev.sh --demo

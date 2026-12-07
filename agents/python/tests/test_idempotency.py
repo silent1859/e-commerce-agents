@@ -29,7 +29,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -42,7 +42,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     import shared.db as shared_db
 
     monkeypatch.setattr(shared_db, "_pool", clean_db)
@@ -51,7 +51,7 @@ async def db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> as
     return clean_db
 
 
-async def _seed_user(pool: asyncpg.Pool, *, email: str = "buyer@example.com", role: str = "customer") -> uuid.UUID:
+async def _seed_user(pool: ecommerce_db.Pool, *, email: str = "buyer@example.com", role: str = "customer") -> uuid.UUID:
     user_id = uuid.uuid4()
     await pool.execute(
         "INSERT INTO users (id, email, password_hash, name, role) VALUES ($1, $2, 'hash', 'Test User', $3)",
@@ -63,12 +63,12 @@ async def _seed_user(pool: asyncpg.Pool, *, email: str = "buyer@example.com", ro
 
 
 async def _seed_order(
-    pool: asyncpg.Pool, user_id: uuid.UUID, *, status: str = "delivered", total: float = 99.99
+    pool: ecommerce_db.Pool, user_id: uuid.UUID, *, status: str = "delivered", total: float = 99.99
 ) -> uuid.UUID:
     order_id = uuid.uuid4()
     await pool.execute(
         """INSERT INTO orders (id, user_id, status, total, shipping_address)
-           VALUES ($1, $2, $3, $4, '{}'::jsonb)""",
+           VALUES ($1, $2, $3, $4, '{}')""",
         order_id,
         user_id,
         status,
@@ -78,7 +78,7 @@ async def _seed_order(
 
 
 async def _seed_return(
-    pool: asyncpg.Pool,
+    pool: ecommerce_db.Pool,
     order_id: uuid.UUID,
     user_id: uuid.UUID,
     *,
@@ -98,7 +98,7 @@ async def _seed_return(
     return return_id
 
 
-async def _seed_product(pool: asyncpg.Pool, *, price: float = 25.0, is_active: bool = True) -> uuid.UUID:
+async def _seed_product(pool: ecommerce_db.Pool, *, price: float = 25.0, is_active: bool = True) -> uuid.UUID:
     product_id = uuid.uuid4()
     await pool.execute(
         """INSERT INTO products (id, name, description, category, price, is_active)
@@ -127,7 +127,7 @@ async def _maybe_raise(should_raise: bool) -> dict:
     return {"ok": True}
 
 
-async def test_first_call_reserves_and_executes(db_pool: asyncpg.Pool) -> None:
+async def test_first_call_reserves_and_executes(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("alice@example.com")
     _echo.calls = 0
     result = await _echo("hello")
@@ -137,7 +137,7 @@ async def test_first_call_reserves_and_executes(db_pool: asyncpg.Pool) -> None:
     assert json.loads(row["result"]) == {"echoed": "hello", "call_number": 1}
 
 
-async def test_identical_retry_replays_cached_result_without_reexecuting(db_pool: asyncpg.Pool) -> None:
+async def test_identical_retry_replays_cached_result_without_reexecuting(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("alice@example.com")
     _echo.calls = 0
     first = await _echo("hello")
@@ -146,7 +146,7 @@ async def test_identical_retry_replays_cached_result_without_reexecuting(db_pool
     assert _echo.calls == 1, "the second call must replay the cache, not re-invoke the wrapped function"
 
 
-async def test_different_args_are_not_deduped(db_pool: asyncpg.Pool) -> None:
+async def test_different_args_are_not_deduped(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("alice@example.com")
     _echo.calls = 0
     await _echo("hello")
@@ -155,7 +155,7 @@ async def test_different_args_are_not_deduped(db_pool: asyncpg.Pool) -> None:
     assert _echo.calls == 2
 
 
-async def test_different_identity_is_not_deduped(db_pool: asyncpg.Pool) -> None:
+async def test_different_identity_is_not_deduped(db_pool: ecommerce_db.Pool) -> None:
     _echo.calls = 0
     current_user_email.set("alice@example.com")
     await _echo("hello")
@@ -165,7 +165,7 @@ async def test_different_identity_is_not_deduped(db_pool: asyncpg.Pool) -> None:
     assert _echo.calls == 2, "same args from a different user must not be deduped against each other"
 
 
-async def test_fresh_in_progress_conflict_is_refused(db_pool: asyncpg.Pool) -> None:
+async def test_fresh_in_progress_conflict_is_refused(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("alice@example.com")
     # Manually insert a fresh in_progress row for the same key _echo("stuck")
     # would compute, simulating a concurrent duplicate that's still running.
@@ -173,21 +173,21 @@ async def test_fresh_in_progress_conflict_is_refused(db_pool: asyncpg.Pool) -> N
 
     key = _canonical_key("test_scope", "alice@example.com", {"value": "stuck"})
     await db_pool.execute(
-        "INSERT INTO idempotency_keys (key, scope, status) VALUES ($1, 'test_scope', 'in_progress')",
+        "INSERT INTO idempotency_keys (`key`, scope, status) VALUES ($1, 'test_scope', 'in_progress')",
         key,
     )
     result = await _echo("stuck")
     assert "already being processed" in result["error"]
 
 
-async def test_stale_in_progress_is_reclaimed_not_permanently_blocked(db_pool: asyncpg.Pool) -> None:
+async def test_stale_in_progress_is_reclaimed_not_permanently_blocked(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("alice@example.com")
     from shared.idempotency import _canonical_key
 
     key = _canonical_key("test_scope", "alice@example.com", {"value": "abandoned"})
     stale_ts = datetime.now(UTC) - timedelta(seconds=120)
     await db_pool.execute(
-        "INSERT INTO idempotency_keys (key, scope, status, created_at) VALUES ($1, 'test_scope', 'in_progress', $2)",
+        "INSERT INTO idempotency_keys (`key`, scope, status, created_at) VALUES ($1, 'test_scope', 'in_progress', $2)",
         key,
         stale_ts,
     )
@@ -199,7 +199,7 @@ async def test_stale_in_progress_is_reclaimed_not_permanently_blocked(db_pool: a
     )
 
 
-async def test_exception_releases_the_reservation_for_a_real_retry(db_pool: asyncpg.Pool) -> None:
+async def test_exception_releases_the_reservation_for_a_real_retry(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("alice@example.com")
     _maybe_raise.calls = 0
     with pytest.raises(ValueError, match="boom"):
@@ -227,7 +227,7 @@ async def test_no_identity_skips_idempotency_entirely_without_touching_the_pool(
 # ─────────────────────── 2. Real tool double-submit dedup ────────────────
 
 
-async def test_initiate_return_retry_replays_the_original_return_instead_of_erroring(db_pool: asyncpg.Pool) -> None:
+async def test_initiate_return_retry_replays_the_original_return_instead_of_erroring(db_pool: ecommerce_db.Pool) -> None:
     from shared.tools.return_tools import initiate_return
 
     user_id = await _seed_user(db_pool, email="retry@example.com")
@@ -244,7 +244,7 @@ async def test_initiate_return_retry_replays_the_original_return_instead_of_erro
     assert count == 1, "only one returns row may exist no matter how many times the identical call retries"
 
 
-async def test_process_refund_retry_replays_the_original_refund_instead_of_erroring(db_pool: asyncpg.Pool) -> None:
+async def test_process_refund_retry_replays_the_original_refund_instead_of_erroring(db_pool: ecommerce_db.Pool) -> None:
     from shared.tools.return_tools import process_refund
 
     user_id = await _seed_user(db_pool, email="refund-retry@example.com")
@@ -304,7 +304,7 @@ async def test_hitl_fails_closed_when_approval_record_write_fails(monkeypatch: p
 # ─────────────────────── 4. execute_approved_action bug fixes ────────────
 
 
-async def test_execute_approved_action_process_refund_operates_on_the_real_return(db_pool: asyncpg.Pool) -> None:
+async def test_execute_approved_action_process_refund_operates_on_the_real_return(db_pool: ecommerce_db.Pool) -> None:
     """Regression test for the pre-existing order_id/return_id argument-name bug.
 
     HITLFunctionMiddleware captures whatever the gated tool was actually
@@ -333,7 +333,7 @@ async def test_execute_approved_action_process_refund_operates_on_the_real_retur
 
 
 async def test_execute_approved_action_process_refund_is_guarded_against_double_execution(
-    db_pool: asyncpg.Pool,
+    db_pool: ecommerce_db.Pool,
 ) -> None:
     from shared.hitl import execute_approved_action
 
@@ -364,7 +364,7 @@ async def test_execute_approved_action_process_refund_is_guarded_against_double_
             "user_email": "admin-double@example.com",
         },
     )
-    await db_pool.execute("DELETE FROM idempotency_keys WHERE key = $1", key)
+    await db_pool.execute("DELETE FROM idempotency_keys WHERE `key` = $1", key)
 
     second = await execute_approved_action(
         tool_name="process_refund",
@@ -374,7 +374,7 @@ async def test_execute_approved_action_process_refund_is_guarded_against_double_
     assert second["success"] is False
 
 
-async def test_execute_approved_action_initiate_return_does_not_create_a_duplicate_row(db_pool: asyncpg.Pool) -> None:
+async def test_execute_approved_action_initiate_return_does_not_create_a_duplicate_row(db_pool: ecommerce_db.Pool) -> None:
     from shared.hitl import execute_approved_action
 
     user_id = await _seed_user(db_pool, email="admin-initiate@example.com")
@@ -398,7 +398,7 @@ async def test_execute_approved_action_initiate_return_does_not_create_a_duplica
             "user_email": "admin-initiate@example.com",
         },
     )
-    await db_pool.execute("DELETE FROM idempotency_keys WHERE key = $1", key)
+    await db_pool.execute("DELETE FROM idempotency_keys WHERE `key` = $1", key)
 
     second = await execute_approved_action(
         tool_name="initiate_return",
@@ -415,7 +415,7 @@ async def test_execute_approved_action_initiate_return_does_not_create_a_duplica
 # ─────────────────────── 5. claim_hitl_request TOCTOU fix ─────────────────
 
 
-async def test_claim_hitl_request_is_atomic_only_one_caller_wins(db_pool: asyncpg.Pool) -> None:
+async def test_claim_hitl_request_is_atomic_only_one_caller_wins(db_pool: ecommerce_db.Pool) -> None:
     from shared.hitl import _create_hitl_request, claim_hitl_request
 
     request_id = await _create_hitl_request(
@@ -437,7 +437,7 @@ async def test_claim_hitl_request_is_atomic_only_one_caller_wins(db_pool: asyncp
     assert row["status"] == "processing"
 
 
-async def test_resolve_hitl_request_accepts_a_processing_row(db_pool: asyncpg.Pool) -> None:
+async def test_resolve_hitl_request_accepts_a_processing_row(db_pool: ecommerce_db.Pool) -> None:
     from shared.hitl import _create_hitl_request, claim_hitl_request, resolve_hitl_request
 
     request_id = await _create_hitl_request(
@@ -463,7 +463,7 @@ async def test_resolve_hitl_request_accepts_a_processing_row(db_pool: asyncpg.Po
 # ─────────────────────── 6. Checkout double-submit dedup ─────────────────
 
 
-async def _seed_cart_with_one_item(pool: asyncpg.Pool, user_id: uuid.UUID, product_id: uuid.UUID) -> None:
+async def _seed_cart_with_one_item(pool: ecommerce_db.Pool, user_id: uuid.UUID, product_id: uuid.UUID) -> None:
     cart_id = uuid.uuid4()
     await pool.execute(
         "INSERT INTO carts (id, user_id) VALUES ($1, $2)",
@@ -489,7 +489,7 @@ async def _seed_cart_with_one_item(pool: asyncpg.Pool, user_id: uuid.UUID, produ
 
 
 async def test_checkout_double_submit_places_one_order_and_decrements_inventory_once(
-    db_pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch
+    db_pool: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from orchestrator.routes import require_auth, router
 
@@ -542,7 +542,7 @@ async def test_checkout_double_submit_places_one_order_and_decrements_inventory_
     assert remaining_stock == 8, "inventory must be decremented exactly once (10 - 2), not twice"
 
 
-async def test_checkout_with_different_body_is_not_deduped(db_pool: asyncpg.Pool) -> None:
+async def test_checkout_with_different_body_is_not_deduped(db_pool: ecommerce_db.Pool) -> None:
     from orchestrator.routes import require_auth, router
 
     user_id = await _seed_user(db_pool, email="checkout-distinct@example.com")

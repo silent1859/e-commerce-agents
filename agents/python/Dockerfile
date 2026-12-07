@@ -6,9 +6,9 @@
 
 FROM python:3.12-slim AS base
 
-# System deps for asyncpg (libpq) and bcrypt (gcc)
+# System dependencies for bcrypt and health checks
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends gcc libpq-dev curl && \
+    apt-get install -y --no-install-recommends gcc curl && \
     rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -25,6 +25,7 @@ WORKDIR /app
 # upstream churn (e.g. agent-framework-azure-ai-search) makes fresh resolution
 # unsatisfiable. The lock pins a known-good graph.
 COPY pyproject.toml uv.lock ./
+COPY packages/db/ packages/db/
 RUN uv sync --frozen --no-dev --no-install-project
 
 # Patch MAF v1.0 empty __init__.py (ships without re-exports)

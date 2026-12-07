@@ -210,7 +210,7 @@ def _normalize_for_hash(canonical: dict[str, Any]) -> dict[str, Any]:
     """Strip database-derived volatility out of the cache key.
 
     In a MAF tool loop, turn N+1's messages carry turn N's ``function_result``
-    — raw JSON straight out of Postgres. That means live database payloads end
+    — raw JSON straight out of MySQL. That means live database payloads end
     up in the fixture key, and CI reseeds a fresh database on every run, so
     every fixture misses. Two kinds of value are responsible, and both appear
     *only* inside ``role: "tool"`` messages:

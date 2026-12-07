@@ -1,10 +1,10 @@
-"""Verify extracted claims against real data — the ledger first, then Postgres.
+"""Verify extracted claims against real data — the ledger first, then MySQL.
 
 Three tiers, cheapest first:
 
 1. **Ledger match** (free) — the id was seen in a tool result this same turn.
 2. **Batched DB match** — anything the ledger didn't cover gets one batched
-   ``WHERE id = ANY($1::uuid[])`` query per entity type, not one query per claim.
+   ``WHERE id IN (SELECT uuid FROM JSON_TABLE($1, '$[*]' COLUMNS (uuid CHAR(36) PATH '$')) AS ids)`` query per entity type, not one query per claim.
 3. **Consistency** — folded into both tiers above: a real id with a wrong
    price/total is ``price_mismatch``, not ``verified``.
 
@@ -25,7 +25,7 @@ from __future__ import annotations
 import uuid as uuid_module
 from dataclasses import dataclass, field
 
-import asyncpg
+import ecommerce_db
 
 from shared.grounding.extractor import ExtractedClaims, OrderClaim, ProductClaim
 from shared.grounding.ledger import GroundingLedger
@@ -65,7 +65,7 @@ class GroundingReport:
 async def verify_claims(
     claims: ExtractedClaims,
     ledger: GroundingLedger | None,
-    pool: asyncpg.Pool | None,
+    pool: ecommerce_db.Pool | None,
 ) -> GroundingReport:
     ledger = ledger or GroundingLedger()
     verdicts: list[ClaimVerdict] = []
@@ -139,7 +139,7 @@ def _verify_order_against_ledger(claim: OrderClaim, ledger: GroundingLedger) -> 
     return ClaimVerdict("order", claim.id, "verified", source="ledger")
 
 
-async def _verify_products_via_db(claims: list[ProductClaim], pool: asyncpg.Pool) -> list[ClaimVerdict]:
+async def _verify_products_via_db(claims: list[ProductClaim], pool: ecommerce_db.Pool) -> list[ClaimVerdict]:
     if not claims:
         return []
     valid = [c for c in claims if _is_uuid(c.id)]
@@ -151,7 +151,7 @@ async def _verify_products_via_db(claims: list[ProductClaim], pool: asyncpg.Pool
 
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT id, price FROM products WHERE id = ANY($1::uuid[])",
+            "SELECT id, price FROM products WHERE id IN (SELECT uuid FROM JSON_TABLE($1, '$[*]' COLUMNS (uuid CHAR(36) PATH '$')) AS ids)",
             [c.id for c in valid],
         )
     by_id = {str(r["id"]): r for r in rows}
@@ -183,7 +183,7 @@ async def _verify_products_via_db(claims: list[ProductClaim], pool: asyncpg.Pool
     return verdicts
 
 
-async def _verify_orders_via_db(claims: list[OrderClaim], pool: asyncpg.Pool) -> list[ClaimVerdict]:
+async def _verify_orders_via_db(claims: list[OrderClaim], pool: ecommerce_db.Pool) -> list[ClaimVerdict]:
     if not claims:
         return []
     valid = [c for c in claims if _is_uuid(c.id)]
@@ -195,7 +195,7 @@ async def _verify_orders_via_db(claims: list[OrderClaim], pool: asyncpg.Pool) ->
 
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT id, total FROM orders WHERE id = ANY($1::uuid[])",
+            "SELECT id, total FROM orders WHERE id IN (SELECT uuid FROM JSON_TABLE($1, '$[*]' COLUMNS (uuid CHAR(36) PATH '$')) AS ids)",
             [c.id for c in valid],
         )
     by_id = {str(r["id"]): r for r in rows}
@@ -219,7 +219,7 @@ async def _verify_orders_via_db(claims: list[OrderClaim], pool: asyncpg.Pool) ->
     return verdicts
 
 
-async def _verify_bare_ids_via_db(claims: list, pool: asyncpg.Pool) -> list[ClaimVerdict]:
+async def _verify_bare_ids_via_db(claims: list, pool: ecommerce_db.Pool) -> list[ClaimVerdict]:
     if not claims:
         return []
     valid = [c for c in claims if _is_uuid(c.id)]
@@ -231,8 +231,8 @@ async def _verify_bare_ids_via_db(claims: list, pool: asyncpg.Pool) -> list[Clai
 
     ids = [c.id for c in valid]
     async with pool.acquire() as conn:
-        product_rows = await conn.fetch("SELECT id FROM products WHERE id = ANY($1::uuid[])", ids)
-        order_rows = await conn.fetch("SELECT id FROM orders WHERE id = ANY($1::uuid[])", ids)
+        product_rows = await conn.fetch("SELECT id FROM products WHERE id IN (SELECT uuid FROM JSON_TABLE($1, '$[*]' COLUMNS (uuid CHAR(36) PATH '$')) AS ids)", ids)
+        order_rows = await conn.fetch("SELECT id FROM orders WHERE id IN (SELECT uuid FROM JSON_TABLE($1, '$[*]' COLUMNS (uuid CHAR(36) PATH '$')) AS ids)", ids)
     found = {str(r["id"]) for r in product_rows} | {str(r["id"]) for r in order_rows}
     for claim in valid:
         if claim.id in found:

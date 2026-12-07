@@ -1,5 +1,5 @@
 """
-Phase 7 Refactor 11 — PostgresCheckpointStorage tests.
+Phase 7 Refactor 11 — MySqlCheckpointStorage tests.
 
 Uses the shared Postgres testcontainer fixture (never mock the DB —
 schema drift has burned us before). Each test rolls through the full
@@ -14,21 +14,21 @@ from agent_framework._workflows._checkpoint import (
     WorkflowCheckpointException,
 )
 
-# Reuse the conftest fixtures (postgres_pool + clean_db) defined at
+# Reuse the conftest fixtures (mysql_pool + clean_db) defined at
 # agents/tests/conftest.py.
 pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
-async def storage(postgres_pool):
-    """Return a PostgresCheckpointStorage backed by the testcontainer pool."""
-    from shared.checkpoint_storage import PostgresCheckpointStorage
+async def storage(mysql_pool):
+    """Return a MySqlCheckpointStorage backed by the testcontainer pool."""
+    from shared.checkpoint_storage import MySqlCheckpointStorage
 
     # Clear any prior checkpoints from other tests. CASCADE because
     # hitl_requests now carries an FK to workflow_checkpoints (Phase 1.5).
-    async with postgres_pool.acquire() as conn:
-        await conn.execute("TRUNCATE TABLE workflow_checkpoints CASCADE")
-    return PostgresCheckpointStorage(postgres_pool)
+    async with mysql_pool.acquire() as conn:
+        await conn.execute("DELETE FROM workflow_checkpoints")
+    return MySqlCheckpointStorage(mysql_pool)
 
 
 def _checkpoint(workflow_name: str = "demo", *, iteration: int = 0) -> WorkflowCheckpoint:
@@ -126,10 +126,10 @@ async def test_save_upserts_existing_checkpoint(storage) -> None:
     assert all_cps[0].iteration_count == 99
 
 
-async def test_factory_returns_postgres_storage_when_backend_is_postgres(postgres_pool, monkeypatch) -> None:
+async def test_factory_returns_mysql_storage_when_backend_is_mysql(mysql_pool, monkeypatch) -> None:
     """Passing the pool explicitly bypasses shared.db.get_pool(), which
     may not be initialized in the test runner."""
-    monkeypatch.setenv("MAF_CHECKPOINT_BACKEND", "postgres")
+    monkeypatch.setenv("MAF_CHECKPOINT_BACKEND", "mysql")
     from shared import config as config_mod
     from shared import factory as factory_mod
 
@@ -137,10 +137,10 @@ async def test_factory_returns_postgres_storage_when_backend_is_postgres(postgre
     monkeypatch.setattr(config_mod, "settings", configured)
     monkeypatch.setattr(factory_mod, "settings", configured)
 
-    storage = factory_mod.get_checkpoint_storage(pool=postgres_pool)
-    from shared.checkpoint_storage import PostgresCheckpointStorage
+    storage = factory_mod.get_checkpoint_storage(pool=mysql_pool)
+    from shared.checkpoint_storage import MySqlCheckpointStorage
 
-    assert isinstance(storage, PostgresCheckpointStorage)
+    assert isinstance(storage, MySqlCheckpointStorage)
 
 
 # ─────────────────────── RecordingCheckpointStorage ─────────

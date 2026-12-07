@@ -503,7 +503,7 @@ public static class ChatRoutes
                 await conn.ExecuteAsync(
                     @"INSERT INTO hitl_requests
                           (workflow_run_id, request_id, checkpoint_id, user_email, kind, payload, status)
-                      VALUES (@usageLogId, @requestId, @checkpointId, @email, 'return_approval', @payload::jsonb, 'pending')",
+                      VALUES (@usageLogId, @requestId, @checkpointId, @email, 'return_approval', @payload, 'pending')",
                     new
                     {
                         usageLogId,
@@ -740,8 +740,7 @@ public static class ChatRoutes
         else
         {
             var title = message.Length > 100 ? message[..100] : message;
-            convId = await conn.ExecuteScalarAsync<Guid>(
-                "INSERT INTO conversations (user_id, title) VALUES (@uid, @title) RETURNING id",
+            convId = await conn.InsertAsync("INSERT INTO conversations (id, user_id, title) VALUES (@insertId, @uid, @title)",
                 new { uid = userId, title }
             );
         }
@@ -804,12 +803,12 @@ public static class ChatRoutes
         {
             await conn.ExecuteAsync(
                 @"INSERT INTO messages (conversation_id, role, content, agent_name, agents_involved, metadata)
-                  VALUES (@cid, 'assistant', @content, 'orchestrator', @agents, @meta::jsonb)",
+                  VALUES (@cid, 'assistant', @content, 'orchestrator', @agents, @meta)",
                 new
                 {
                     cid = convId,
                     content = responseText,
-                    agents = agentsInvolved.ToArray(),
+                    agents = JsonSerializer.Serialize(agentsInvolved),
                     meta = JsonSerializer.Serialize(metadata ?? new Dictionary<string, object>()),
                 }
             );

@@ -75,9 +75,9 @@ class Settings(BaseSettings):
     # Python execution engine. The original MAF backend is opt-in for comparison.
     AGENT_FRAMEWORK: str = Field(default="langgraph", pattern="^(langgraph|maf)$")
     LANGGRAPH_RECURSION_LIMIT: int = Field(default=40, ge=2, le=200)
-    LANGGRAPH_CHECKPOINT_SCHEMA: str = Field(default="langgraph", pattern=r"^[a-z_][a-z0-9_]{0,62}$")
+    LANGGRAPH_CHECKPOINT_SCHEMA: str = Field(default="langgraph", pattern=r"^[a-z_][a-z0-9_]{0,47}$")
     # ── Database ────────────────────────────────────────────────────
-    DATABASE_URL: str = "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents"
+    DATABASE_URL: str = "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents"
 
     # ── Redis ───────────────────────────────────────────────────────
     REDIS_URL: str = "redis://localhost:6379"
@@ -115,6 +115,8 @@ class Settings(BaseSettings):
     # borderline-priced product). Raise toward 1.0 for more varied phrasing.
     LLM_TEMPERATURE: float = 0.2
     EMBEDDING_MODEL: str = "text-embedding-3-small"
+    EMBEDDING_BASE_URL: str = ""
+    EMBEDDING_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
 
     AZURE_OPENAI_ENDPOINT: str = ""
@@ -211,7 +213,7 @@ class Settings(BaseSettings):
 
     # ── MCP integration (optional, flag-gated) ──────────────────────
     # When enabled, specialist agents connect to MCP servers for their data
-    # layer instead of calling asyncpg directly. MCP servers must be running
+    # layer instead of calling MySQL directly. MCP servers must be running
     # at the configured URLs. Both modes are semantically equivalent.
     MCP_ENABLED: bool = False
     MCP_PRODUCT_SERVER_URL: str = "http://localhost:9000/mcp"
@@ -226,14 +228,14 @@ class Settings(BaseSettings):
     # behavior the app had before the refactor, so turning them on is opt-in.
 
     # Conversation-state backend:
-    #   postgres — use the existing Postgres schema
+    #   mysql — use the existing MySQL schema
     #   file     — write to MAF_SESSION_DIR
     #   memory   — ephemeral (tests)
-    MAF_SESSION_BACKEND: str = "postgres"
+    MAF_SESSION_BACKEND: str = "mysql"
     MAF_SESSION_DIR: str = "./.sessions"
 
     # Checkpoint-state backend for durable workflows.
-    MAF_CHECKPOINT_BACKEND: str = "postgres"  # postgres | file | memory
+    MAF_CHECKPOINT_BACKEND: str = "mysql"  # mysql | file | memory
     MAF_CHECKPOINT_DIR: str = "./.checkpoints"
 
     # Threshold (USD) above which the return/replace workflow pauses for a

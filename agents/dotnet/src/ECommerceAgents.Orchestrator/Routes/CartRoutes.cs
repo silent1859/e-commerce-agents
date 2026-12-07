@@ -52,10 +52,8 @@ public static class CartRoutes
         );
         if (cart is null)
         {
-            cart = await conn.QueryFirstAsync(
-                @"INSERT INTO carts (user_id) VALUES (@uid)
-                  RETURNING id, coupon_code, discount_amount, shipping_address, billing_address,
-                            billing_same_as_shipping",
+            cart = await conn.InsertAndFetchAsync(@"INSERT INTO carts (id, user_id) VALUES (@insertId, @uid)",
+                "SELECT id, coupon_code, discount_amount, shipping_address, billing_address, billing_same_as_shipping FROM carts WHERE id = @insertId",
                 new { uid = userId }
             );
         }
@@ -147,8 +145,7 @@ public static class CartRoutes
         );
         if (cartId is null)
         {
-            cartId = await conn.ExecuteScalarAsync<Guid>(
-                "INSERT INTO carts (user_id) VALUES (@uid) RETURNING id",
+            cartId = await conn.InsertAsync("INSERT INTO carts (id, user_id) VALUES (@insertId, @uid)",
                 new { uid = userId }
             );
         }
@@ -156,8 +153,7 @@ public static class CartRoutes
         await conn.ExecuteAsync(
             @"INSERT INTO cart_items (cart_id, product_id, quantity)
               VALUES (@cid, @pid, @q)
-              ON CONFLICT (cart_id, product_id)
-              DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity",
+              ON DUPLICATE KEY UPDATE quantity = cart_items.quantity + VALUES(quantity)",
             new { cid = cartId, pid = productId, q = qty }
         );
         await conn.ExecuteAsync("UPDATE carts SET updated_at = NOW() WHERE id = @cid",
@@ -380,8 +376,7 @@ public static class CartRoutes
             "SELECT id FROM carts WHERE user_id = @uid", new { uid = userId });
         if (cartId is null)
         {
-            cartId = await conn.ExecuteScalarAsync<Guid>(
-                "INSERT INTO carts (user_id) VALUES (@uid) RETURNING id",
+            cartId = await conn.InsertAsync("INSERT INTO carts (id, user_id) VALUES (@insertId, @uid)",
                 new { uid = userId }
             );
         }
@@ -395,8 +390,8 @@ public static class CartRoutes
 
         await conn.ExecuteAsync(
             @"UPDATE carts
-              SET shipping_address = COALESCE(@ship::jsonb, shipping_address),
-                  billing_address  = COALESCE(@bill::jsonb, billing_address),
+              SET shipping_address = COALESCE(@ship, shipping_address),
+                  billing_address  = COALESCE(@bill, billing_address),
                   billing_same_as_shipping = @same,
                   updated_at = NOW()
               WHERE id = @cid",

@@ -20,7 +20,7 @@ from __future__ import annotations
 import secrets
 from dataclasses import dataclass
 
-import asyncpg
+import ecommerce_db
 from authlib.common.security import generate_token
 
 from auth_server.token import _scope_audience_map
@@ -89,7 +89,7 @@ def validate_registration_request(body: dict) -> tuple[str, list[str]]:
     return client_name.strip(), sorted(requested)
 
 
-async def create_client(pool: asyncpg.Pool, client_name: str, scopes: list[str]) -> tuple[str, str]:
+async def create_client(pool: ecommerce_db.Pool, client_name: str, scopes: list[str]) -> tuple[str, str]:
     """Generate, hash, and persist a new client. Returns ``(client_id, plaintext_secret)``.
 
     The plaintext secret is returned exactly once — only the bcrypt hash is

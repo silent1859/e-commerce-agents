@@ -11,10 +11,10 @@ using Xunit;
 
 namespace ECommerceAgents.Orchestrator.Tests;
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string CustomerEmail = "buyer@example.com";
     private const string SellerEmail = "seller@example.com";
@@ -24,7 +24,7 @@ public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
     private Guid _adminId;
     private Guid _productId;
 
-    public MarketplaceAdminSellerTests(PostgresFixture pg) => _pg = pg;
+    public MarketplaceAdminSellerTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -37,12 +37,7 @@ public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       cart_items, carts, messages, conversations,
-                       warehouse_inventory, warehouses, agent_execution_steps,
-                       usage_logs, agent_permissions, access_requests, agent_catalog,
-                       coupons, carriers, loyalty_tiers, reviews, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE cart_items; TRUNCATE TABLE carts; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE agent_permissions; TRUNCATE TABLE access_requests; TRUNCATE TABLE agent_catalog; TRUNCATE TABLE coupons; TRUNCATE TABLE carriers; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         await _pool.DisposeAsync();
     }
@@ -221,8 +216,8 @@ public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
     public async Task AdminUsage_ReturnsDailyBreakdownWhenLogsExist()
     {
         // Regression test: AdminRoutes.cs's daily-usage query casts a
-        // DATE(created_at) SQL expression, which Npgsql maps to DateOnly
-        // (not DateTime) as of Npgsql 10 — this path had zero coverage
+        // DATE(created_at) SQL expression, which MySqlConnector maps to DateOnly
+        // (not DateTime) as of MySqlConnector 10 — this path had zero coverage
         // before (AdminUsage_ReturnsZeroWhenNoLogs seeds no rows, so the
         // day = ((DateTime)r.day)... projection never ran).
         await using (var conn = await _pool.OpenAsync())
@@ -370,10 +365,8 @@ public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
         // Place an order containing the seller's product
         await using (var conn = await _pool.OpenAsync())
         {
-            var oid = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO orders (user_id, status, total, shipping_address)
-                  VALUES (@u, 'placed', 50, '{""street"":""1 Main"",""city"":""SF""}'::jsonb)
-                  RETURNING id",
+            var oid = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+                  VALUES (@insertId, @u, 'placed', 50, '{""street"":""1 Main"",""city"":""SF""}')",
                 new { u = _buyerId }
             );
             await conn.ExecuteAsync(
@@ -395,10 +388,8 @@ public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
     {
         await using (var conn = await _pool.OpenAsync())
         {
-            var oid = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO orders (user_id, status, total, shipping_address)
-                  VALUES (@u, 'delivered', 150, '{""street"":""1 Main"",""city"":""SF""}'::jsonb)
-                  RETURNING id",
+            var oid = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+                  VALUES (@insertId, @u, 'delivered', 150, '{""street"":""1 Main"",""city"":""SF""}')",
                 new { u = _buyerId }
             );
             await conn.ExecuteAsync(
@@ -423,40 +414,31 @@ public sealed class MarketplaceAdminSellerTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       cart_items, carts, messages, conversations,
-                       warehouse_inventory, warehouses, agent_execution_steps,
-                       usage_logs, agent_permissions, access_requests, agent_catalog,
-                       coupons, carriers, loyalty_tiers, reviews, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE cart_items; TRUNCATE TABLE carts; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE agent_permissions; TRUNCATE TABLE access_requests; TRUNCATE TABLE agent_catalog; TRUNCATE TABLE coupons; TRUNCATE TABLE carriers; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        _buyerId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES (@e, 'x', 'Buyer', 'customer') RETURNING id",
+        _buyerId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, @e, 'x', 'Buyer', 'customer')",
             new { e = CustomerEmail }
         );
-        _sellerId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES (@e, 'x', 'Seller', 'seller') RETURNING id",
+        _sellerId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, @e, 'x', 'Seller', 'seller')",
             new { e = SellerEmail }
         );
-        _adminId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES (@e, 'x', 'Admin', 'admin') RETURNING id",
+        _adminId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, @e, 'x', 'Admin', 'admin')",
             new { e = AdminEmail }
         );
 
-        _productId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (seller_id, name, description, category, brand, price, rating, review_count, is_active)
-              VALUES (@s, 'Widget', 'A thing', 'Electronics', 'X', 50, 4.0, 10, TRUE) RETURNING id",
+        _productId = await conn.InsertAsync(@"INSERT INTO products (id, seller_id, name, description, category, brand, price, rating, review_count, is_active)
+              VALUES (@insertId, @s, 'Widget', 'A thing', 'Electronics', 'X', 50, 4.0, 10, TRUE)",
             new { s = _sellerId }
         );
 
         await conn.ExecuteAsync(
             @"INSERT INTO agent_catalog (name, display_name, description, requires_approval, allowed_roles)
-              VALUES ('gated-agent', 'Gated Agent', 'Needs approval', TRUE, ARRAY['power_user','admin']),
-                     ('open-access', 'Open Access', 'Auto approve', FALSE, ARRAY['customer'])"
+              VALUES ('gated-agent', 'Gated Agent', 'Needs approval', TRUE, JSON_ARRAY('power_user','admin')),
+                     ('open-access', 'Open Access', 'Auto approve', FALSE, JSON_ARRAY('customer'))"
         );
     }
 }

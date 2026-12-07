@@ -9,7 +9,7 @@ namespace ECommerceAgents.Shared.Telemetry;
 /// <remarks>
 /// <para>
 /// Every metric reaching the Aspire dashboard today comes from ASP.NET Core, HttpClient or
-/// Npgsql instrumentation. Those measure latency and request counts honestly, but they cannot
+/// MySqlConnector instrumentation. Those measure latency and request counts honestly, but they cannot
 /// know the one number this application does — what a run costs — which existed only as the
 /// <c>cost_budget.exceeded</c> log line, and a log line is not something an OTLP sink can alert
 /// on without shipping and parsing logs.

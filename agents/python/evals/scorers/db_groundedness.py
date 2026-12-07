@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import asyncpg
+import ecommerce_db
 
 from shared.grounding.extractor import extract_claims
 from shared.grounding.ledger import GroundingLedger
@@ -38,7 +38,7 @@ def score_from_report(grounding: dict[str, Any] | None) -> float:
 
 async def score_groundedness(
     response_text: str,
-    pool: asyncpg.Pool | None,
+    pool: ecommerce_db.Pool | None,
     ledger: GroundingLedger | None = None,
 ) -> tuple[float, dict[str, Any]]:
     """From-scratch groundedness check — use when a report wasn't already

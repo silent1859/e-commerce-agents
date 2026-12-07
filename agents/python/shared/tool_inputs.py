@@ -7,7 +7,7 @@ plain strings — the LLM could pass ``zip="AAAA"`` or
 that into an ``UPDATE`` statement.
 
 This module provides strict shapes the tool bodies validate against
-*before* hitting Postgres. Validation failures return a structured
+*before* hitting MySQL. Validation failures return a structured
 error dict instead of raising, so MAF's tool-call event surfaces a
 useful message to the LLM (which can then ask the user to clarify).
 

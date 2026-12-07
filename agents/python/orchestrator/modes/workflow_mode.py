@@ -303,7 +303,7 @@ class ReturnReplaceMode:
         verified directly to replay correctly through discount + finalize.
         Caller (``orchestrator/routes/orchestration.py``) is responsible
         for knowing which checkpoint/request_id belong to which paused run
-        — see ``hitl_requests`` in ``docker/postgres/init.sql``.
+        — see ``hitl_requests`` in ``docker/mysql/init.sql``.
         """
         from workflows.return_replace import ReturnAndReplaceWorkflow, WorkflowState
 

@@ -123,7 +123,7 @@ async def test_semantic_search_returns_relevant_products(clean_db, monkeypatch: 
             description,
         )
         await clean_db.execute(
-            "INSERT INTO product_embeddings (product_id, embedding) VALUES ($1, $2)",
+            "INSERT INTO product_embeddings (product_id, embedding, embedding_model) VALUES ($1, $2, 'replay')",
             product_id,
             json.dumps(embed_text(f"{name} | {description}")),
         )

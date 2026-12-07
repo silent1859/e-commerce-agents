@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-import asyncpg
+import ecommerce_db
 import httpx
 import pytest
 import pytest_asyncio
@@ -42,7 +42,7 @@ ISSUER = "http://test-auth-server"
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def _db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     monkeypatch.setattr(shared_db, "_pool", clean_db)
     return clean_db
 

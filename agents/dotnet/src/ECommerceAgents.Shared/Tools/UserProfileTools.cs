@@ -104,8 +104,8 @@ public sealed class UserProfileTools(DatabasePool pool)
         await using var conn = await _pool.OpenAsync();
         var rows = await conn.QueryAsync(
             @"SELECT o.id, o.status, o.total, o.created_at,
-                     array_agg(DISTINCT p.category) AS categories,
-                     array_agg(p.name) AS product_names
+                     JSON_ARRAYAGG(p.category) AS categories,
+                     JSON_ARRAYAGG(p.name) AS product_names
               FROM orders o
               JOIN users u ON o.user_id = u.id
               JOIN order_items oi ON oi.order_id = o.id
@@ -123,8 +123,8 @@ public sealed class UserProfileTools(DatabasePool pool)
             status = (string)r.status,
             total = (decimal)r.total,
             date = ((DateTime)r.created_at).ToString("o"),
-            categories = (string[])r.categories,
-            products = (string[])r.product_names,
+            categories = JsonColumns.StringArray((string?)r.categories)?.Distinct().Order().ToArray(),
+            products = JsonColumns.StringArray((string?)r.product_names),
         }).ToList();
     }
 }

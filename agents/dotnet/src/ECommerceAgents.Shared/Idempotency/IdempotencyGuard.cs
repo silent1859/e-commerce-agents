@@ -1,3 +1,4 @@
+using MySqlConnector;
 using Dapper;
 using ECommerceAgents.Shared.Data;
 using Microsoft.Extensions.Logging;
@@ -21,8 +22,7 @@ namespace ECommerceAgents.Shared.Idempotency;
 ///
 /// The protocol, backed by <c>idempotency_keys</c>:
 ///
-/// 1. <b>Reserve</b> with <c>INSERT ... ON CONFLICT DO NOTHING RETURNING key</c>. A row
-///    back means this caller won.
+/// 1. <b>Reserve</b> with <c>INSERT with a unique key</c>. A successful insert means this caller won.
 /// 2. <b>Conflict.</b> A <c>completed</c> row replays its cached result rather than
 ///    re-executing. A young <c>in_progress</c> row is a live duplicate and is refused. One
 ///    older than <see cref="StaleAfter"/> is treated as abandoned — the process that
@@ -117,20 +117,20 @@ public sealed class IdempotencyGuard(DatabasePool pool, ILogger<IdempotencyGuard
     {
         await using var conn = await _pool.OpenAsync();
 
-        var won = await conn.ExecuteScalarAsync<string?>(
-            @"INSERT INTO idempotency_keys (key, scope, status)
-              VALUES (@key, @scope, 'in_progress')
-              ON CONFLICT (key) DO NOTHING
-              RETURNING key",
-            new { key, scope });
-
-        if (won is not null)
+        try
         {
+            await conn.ExecuteAsync(
+                "INSERT INTO idempotency_keys (`key`, scope, status) VALUES (@key, @scope, 'in_progress')",
+                new { key, scope });
             return (true, null);
+        }
+        catch (MySqlException ex) when (ex.Number == 1062)
+        {
+            // The reservation exists. Read its result or assess staleness below.
         }
 
         var existing = await conn.QueryFirstOrDefaultAsync(
-            "SELECT status, result, created_at FROM idempotency_keys WHERE key = @key",
+            "SELECT status, result, created_at FROM idempotency_keys WHERE `key` = @key",
             new { key });
 
         if (existing is null)
@@ -153,13 +153,12 @@ public sealed class IdempotencyGuard(DatabasePool pool, ILogger<IdempotencyGuard
         {
             // Guarded on created_at so only one caller can reclaim: whoever's UPDATE
             // matches the timestamp they read wins, everyone else falls through.
-            var taken = await conn.ExecuteScalarAsync<string?>(
-                @"UPDATE idempotency_keys SET created_at = NOW()
-                   WHERE key = @key AND status = 'in_progress' AND created_at = @createdAt
-               RETURNING key",
+            var taken = await conn.ExecuteAsync(
+                @"UPDATE idempotency_keys SET created_at = NOW(6)
+                   WHERE `key` = @key AND status = 'in_progress' AND created_at = @createdAt",
                 new { key, createdAt });
 
-            if (taken is not null)
+            if (taken == 1)
             {
                 _logger?.LogWarning(
                     "idempotency.reclaimed_stale scope={Scope} key={Key} age_s={Age:F1}",
@@ -174,8 +173,8 @@ public sealed class IdempotencyGuard(DatabasePool pool, ILogger<IdempotencyGuard
     }
 
     /// <summary>
-    /// Npgsql hands JSONB back as raw text unless a codec is registered, so this decodes
-    /// explicitly rather than casting — the same trap <c>hitl.py</c>'s <c>_decode_jsonb</c>
+    /// MySqlConnector hands JSON back as raw text unless a codec is registered, so this decodes
+    /// explicitly rather than casting — the same trap <c>hitl.py</c>'s <c>_decode_json</c>
     /// exists for on the Python side.
     /// </summary>
     private static object DecodeResult(object? raw)
@@ -199,8 +198,8 @@ public sealed class IdempotencyGuard(DatabasePool pool, ILogger<IdempotencyGuard
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
             @"UPDATE idempotency_keys
-                 SET status = 'completed', result = @result::jsonb, completed_at = NOW()
-               WHERE key = @key",
+                 SET status = 'completed', result = @result, completed_at = NOW()
+               WHERE `key` = @key",
             new { key, result = JsonSerializer.Serialize(result) });
     }
 
@@ -208,7 +207,7 @@ public sealed class IdempotencyGuard(DatabasePool pool, ILogger<IdempotencyGuard
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "DELETE FROM idempotency_keys WHERE key = @key AND status = 'in_progress'",
+            "DELETE FROM idempotency_keys WHERE `key` = @key AND status = 'in_progress'",
             new { key });
     }
 }

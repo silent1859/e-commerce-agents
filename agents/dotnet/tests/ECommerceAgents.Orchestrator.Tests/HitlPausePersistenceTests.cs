@@ -24,22 +24,21 @@ namespace ECommerceAgents.Orchestrator.Tests;
 /// <c>scripts/seed.py</c>, not from anything the app did. The mode paused, the pause was
 /// reported as an SSE frame, and then it was gone.
 /// </remarks>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class HitlPausePersistenceTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string Email = "pause@example.com";
 
-    public HitlPausePersistenceTests(PostgresFixture pg) => _pg = pg;
+    public HitlPausePersistenceTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
         _pool = new DatabasePool(new AgentSettings { DatabaseUrl = _pg.ConnectionString });
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE hitl_requests, workflow_checkpoints, agent_execution_steps, usage_logs,
-                       messages, conversations, users RESTART IDENTITY CASCADE");
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE hitl_requests; TRUNCATE TABLE workflow_checkpoints; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1");
         await conn.ExecuteAsync(
             "INSERT INTO users (email, password_hash, name, role) VALUES (@Email, 'x', 'Pause Tester', 'customer')",
             new { Email });
@@ -134,7 +133,7 @@ public sealed class HitlPausePersistenceTests : IAsyncLifetime
             await using var conn = await pool.OpenAsync();
             await conn.ExecuteAsync(
                 @"INSERT INTO workflow_checkpoints (checkpoint_id, workflow_name, payload, session_id)
-                  VALUES (@checkpointId, 'return-replace', '{}'::jsonb, @sessionId)",
+                  VALUES (@checkpointId, 'return-replace', '{}', @sessionId)",
                 new { checkpointId, sessionId = "session-1" });
 
             return new ModeRunResult(

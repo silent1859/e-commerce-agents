@@ -33,10 +33,10 @@ public static class AgentStatsRoutes
             @"SELECT
                   agent_name,
                   COUNT(*) AS request_count,
-                  AVG(duration_ms)::int AS avg_duration_ms,
+                  CAST(ROUND(AVG(duration_ms)) AS SIGNED) AS avg_duration_ms,
                   COALESCE(SUM(tokens_in) + SUM(tokens_out), 0) AS total_tokens
               FROM usage_logs
-              WHERE created_at >= NOW() - INTERVAL '30 days'
+              WHERE created_at >= NOW() - INTERVAL 30 DAY
               GROUP BY agent_name"
         )).Select(r => new
         {

@@ -3,7 +3,7 @@
 # Usage: docker compose -f docker-compose.dotnet.yml up --build
 # ============================================================
 # Mirrors docker-compose.yml but substitutes .NET agents for the Python
-# agents. Infrastructure (Postgres, Redis, Aspire, seeder, frontend) and
+# agents. Infrastructure (MySql, Redis, Aspire, seeder, frontend) and
 # environment contract are identical so the Next.js frontend works against
 # either stack; each compose file points the frontend at its own
 # orchestrator through ORCHESTRATOR_URL.
@@ -33,17 +33,19 @@ services:
   # ── Infrastructure ─────────────────────────────────────────
 
   db:
-    image: pgvector/pgvector:pg16
-    ports: ["5432:5432"]
+    image: mysql:8.4
+    command: ["--default-time-zone=+00:00"]
+    ports: ["3306:3306"]
     environment:
-      POSTGRES_DB: ecommerce_agents
-      POSTGRES_USER: ecommerce
-      POSTGRES_PASSWORD: ecommerce_secret
+      MYSQL_DATABASE: ecommerce_agents
+      MYSQL_ROOT_PASSWORD: ecommerce_local_root
+      MYSQL_USER: ecommerce
+      MYSQL_PASSWORD: ecommerce_secret
     volumes:
-      - pgdata-dotnet:/var/lib/postgresql/data
-      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mysqldata-dotnet:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -87,7 +89,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       OAUTH_SEED_KEY: ${OAUTH_SEED_KEY:-dev-oauth-seed-change-me}
     restart: "no"
     profiles: ["seed"]
@@ -96,7 +98,7 @@ services:
   #
   # Same Python auth_server image used by docker-compose.yml — this stack
   # doesn't share a network with the Python compose project, so it gets its
-  # own co-located instance (own Postgres, own signing key). Seeded
+  # own co-located instance (own MySql, own signing key). Seeded
   # client_ids/secrets are identical across both stacks since both derive
   # from the same OAUTH_SEED_KEY. Not required when AUTH_MODE=local (the
   # default).
@@ -111,7 +113,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       AUTH_SERVER_ISSUER: http://auth-server:8090
       AUTH_RSA_KEY_SIZE: ${AUTH_RSA_KEY_SIZE:-2048}
       AUTH_SIGNING_KEY_ENCRYPTION_KEY: ${AUTH_SIGNING_KEY_ENCRYPTION_KEY:-}
@@ -133,11 +135,13 @@ services:
       redis: { condition: service_healthy }
       aspire: { condition: service_started }
     environment: &agent-env
-      ConnectionStrings__Postgres: Host=db;Port=5432;Database=ecommerce_agents;Username=ecommerce;Password=ecommerce_secret
+      ConnectionStrings__MySql: Host=db;Port=3306;Database=ecommerce_agents;Username=ecommerce;Password=ecommerce_secret
       ConnectionStrings__Redis: redis:6379
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4.1}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_KEY: ${AZURE_OPENAI_KEY:-}
@@ -164,8 +168,8 @@ services:
       OTEL_SERVICE_NAME: ecommerce.orchestrator.dotnet
       OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-true}
       # New optional MAF feature flags (defaults preserve existing behavior)
-      MAF_SESSION_BACKEND: ${MAF_SESSION_BACKEND:-postgres}
-      MAF_CHECKPOINT_BACKEND: ${MAF_CHECKPOINT_BACKEND:-postgres}
+      MAF_SESSION_BACKEND: ${MAF_SESSION_BACKEND:-mysql}
+      MAF_CHECKPOINT_BACKEND: ${MAF_CHECKPOINT_BACKEND:-mysql}
       RETURN_HITL_THRESHOLD: ${RETURN_HITL_THRESHOLD:-500}
       HANDOFF_AUTONOMOUS_MODE: ${HANDOFF_AUTONOMOUS_MODE:-true}
       AGENT_REGISTRY: >-
@@ -262,7 +266,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      ConnectionStrings__Postgres: Host=db;Port=5432;Database=ecommerce_agents;Username=ecommerce;Password=ecommerce_secret
+      ConnectionStrings__MySql: Host=db;Port=3306;Database=ecommerce_agents;Username=ecommerce;Password=ecommerce_secret
       # OAuth 2.1 resource-server mode (optional — off by default).
       MCP_AUTH_ENABLED: ${MCP_AUTH_ENABLED:-false}
       AUTH_SERVER_ISSUER: http://auth-server:8090
@@ -289,4 +293,4 @@ services:
     profiles: ["frontend"]
 
 volumes:
-  pgdata-dotnet:
+  mysqldata-dotnet:

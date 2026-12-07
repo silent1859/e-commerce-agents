@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "mcp[cli]>=1.27.0,<2",  # 2.0.0 relocates mcp.server.fastmcp; pin below it until migrated
-    "asyncpg>=0.30",
+    "ecommerce-db==0.1.0",
     "uvicorn>=0.34",
     "pyjwt[crypto]>=2.10.1",
 ]
@@ -35,7 +35,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = ["--strict-markers", "-ra"]
 markers = [
-    "integration: tests that require a live Postgres container (via testcontainers)",
+    "integration: tests that require a live MySQL container (via testcontainers)",
 ]
 
 [tool.ruff]

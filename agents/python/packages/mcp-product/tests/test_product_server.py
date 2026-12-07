@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-import asyncpg
+import ecommerce_db
 
 from ecommerce_mcp_product.server import mcp, app, _get_pool
 
@@ -51,24 +51,20 @@ def test_get_pool_raises_before_startup() -> None:
 
 
 @pytest.fixture
-async def product_id(postgres_pool: asyncpg.Pool) -> str:
+async def product_id(mysql_pool: ecommerce_db.Pool) -> str:
     """Insert a minimal product row and return its id."""
-    async with postgres_pool.acquire() as conn:
+    async with mysql_pool.acquire() as conn:
         # Insert a seller first (users table)
-        seller_id = await conn.fetchval(
-            """INSERT INTO users (email, name, role, password_hash)
-               VALUES ('seller@test.com', 'Test Seller', 'seller', 'hash')
-               ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-               RETURNING id"""
+        seller_id = await conn.insert(
+            """INSERT INTO users (id, email, name, role, password_hash)
+               VALUES ($1, CONCAT('seller-', UUID(), '@test.com'), 'Test Seller', 'seller', 'hash')"""
         )
-        pid = await conn.fetchval(
+        pid = await conn.insert(
             """INSERT INTO products
-                   (name, category, brand, price, original_price, rating,
+                   (id, name, category, brand, price, original_price, rating,
                     review_count, description, seller_id, is_active)
-               VALUES ('Widget Pro', 'Electronics', 'Acme', 99.99, 129.99, 4.5,
-                       10, 'A fine widget', $1, TRUE)
-               ON CONFLICT DO NOTHING
-               RETURNING id""",
+               VALUES ($1, 'Widget Pro', 'Electronics', 'Acme', 99.99, 129.99, 4.5,
+                       10, 'A fine widget', $2, TRUE)""",
             seller_id,
         )
         if pid is None:
@@ -79,10 +75,10 @@ async def product_id(postgres_pool: asyncpg.Pool) -> str:
 
 
 @pytest_asyncio.fixture
-async def _patched_pool(postgres_pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch):
+async def _patched_pool(mysql_pool: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch):
     """Patch the module-level _pool so tool functions use the test container."""
     import ecommerce_mcp_product.server as srv
-    monkeypatch.setattr(srv, "_pool", postgres_pool)
+    monkeypatch.setattr(srv, "_pool", mysql_pool)
     yield
 
 
@@ -167,21 +163,19 @@ async def test_get_price_history_no_history(
 
 
 @pytest_asyncio.fixture
-async def fts_catalog(postgres_pool: asyncpg.Pool) -> dict[str, str]:
+async def fts_catalog(mysql_pool: ecommerce_db.Pool) -> dict[str, str]:
     """Two products whose terms differ morphologically from the test queries."""
-    async with postgres_pool.acquire() as conn:
-        anc = await conn.fetchval(
-            """INSERT INTO products (name, description, category, brand, price, rating, is_active)
-               VALUES ('Wireless Headphones with ANC',
+    async with mysql_pool.acquire() as conn:
+        anc = await conn.insert(
+            """INSERT INTO products (id, name, description, category, brand, price, rating, is_active)
+               VALUES ($1, 'Wireless Headphones with ANC',
                        'Over-ear wireless headphones with active noise cancelling.',
-                       'Electronics', 'Sony', 279.99, 4.5, TRUE)
-               RETURNING id"""
+                       'Electronics', 'Sony', 279.99, 4.5, TRUE)"""
         )
-        kettle = await conn.fetchval(
-            """INSERT INTO products (name, description, category, brand, price, rating, is_active)
-               VALUES ('Electric Kettle', 'Stainless steel kettle with rapid boil.',
-                       'Home', 'Breville', 59.99, 4.8, TRUE)
-               RETURNING id"""
+        kettle = await conn.insert(
+            """INSERT INTO products (id, name, description, category, brand, price, rating, is_active)
+               VALUES ($1, 'Electric Kettle', 'Stainless steel kettle with rapid boil.',
+                       'Home', 'Breville', 59.99, 4.8, TRUE)"""
         )
     return {"anc": str(anc), "kettle": str(kettle)}
 
@@ -220,7 +214,7 @@ async def test_search_stopword_only_query_falls_back_to_filters(
     """`plainto_tsquery('the ???')` is an empty tsquery matching no rows — that
     must not turn a filtered browse into zero results.
 
-    This package's `postgres_pool` is session-scoped with no per-test truncate,
+    This package's `mysql_pool` is session-scoped with no per-test truncate,
     so assert on membership and the filter, not on an exact row set.
     """
     from ecommerce_mcp_product.server import search_products

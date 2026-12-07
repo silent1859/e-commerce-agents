@@ -1,43 +1,6 @@
-# ============================================================
-# E-Commerce Agents — Demo stack (pulls prebuilt images)
+# E-Commerce Agents demo stack built from the current MySQL-enabled source.
+# Set a chat model in .env and run docker compose -f docker-compose.demo.yml up --build.
 #
-#   cp .env.minimal .env       then set OPENAI_API_KEY
-#   docker compose -f docker-compose.demo.yml up
-#
-# Then open http://localhost:3000 and sign in as
-# alice.johnson@gmail.com / customer123.
-#
-# ── How this differs from docker-compose.yml ────────────────────────────────
-#
-# 1. Every application service uses `image:` from GHCR instead of `build:`.
-#    Nothing is compiled locally, so a first run is a pull rather than a build
-#    of ten images.
-# 2. No profiles on the core path. docker-compose.yml gates services behind
-#    agents / frontend / seed profiles, which is right for development and
-#    wrong for a demo -- this file starts everything a first-time visitor
-#    needs from one command with no flags. The two MCP servers keep their
-#    `mcp` profile, because MCP_ENABLED is false by default and starting them
-#    would be two containers nothing talks to.
-# 3. The seeder is ordered explicitly. Every service that reads the database
-#    waits for it to finish, rather than dev.sh sequencing it.
-#
-# ── Which images you get ────────────────────────────────────────────────────
-#
-#   :latest  (default)  the newest tagged RELEASE -- gated by the full test
-#                       suite and a human approval. This is what a visitor
-#                       should land on.
-#   :main               tip of main, tests green but not released
-#   :v1.1.0             a specific release
-#
-# Override without editing this file:
-#
-#   IMAGE_TAG=main docker compose -f docker-compose.demo.yml up
-#
-# Contributors building from source want docker-compose.yml and ./scripts/dev.sh.
-# See docs/releasing.md for the tag policy and docs/configuration.md for how
-# .env reaches these containers.
-# ============================================================
-
 # Compose project name, set explicitly.
 #
 # Without it, every compose file in this directory resolves to the same
@@ -52,23 +15,23 @@
 # each other's container names. See plan 16 F4.
 name: e-commerce-agents-demo
 
-x-image-tag: &image-tag ${IMAGE_TAG:-latest}
-
 services:
   # ── Infrastructure (public images, unchanged from docker-compose.yml) ──────
 
   db:
-    image: pgvector/pgvector:pg16
-    ports: ["5432:5432"]
+    image: mysql:8.4
+    command: ["--default-time-zone=+00:00"]
+    ports: ["3306:3306"]
     environment:
-      POSTGRES_DB: ecommerce_agents
-      POSTGRES_USER: ecommerce
-      POSTGRES_PASSWORD: ecommerce_secret
+      MYSQL_DATABASE: ecommerce_agents
+      MYSQL_ROOT_PASSWORD: ecommerce_local_root
+      MYSQL_USER: ecommerce
+      MYSQL_PASSWORD: ecommerce_secret
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mysqldata:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -102,13 +65,12 @@ services:
   # Runs from the orchestrator image -- it is the same Python environment, and
   # scripts/ is mounted from the clone rather than baked in.
   #
-  # Everything that reads the database waits on this. Order matters beyond
-  # "the tables exist": the IVFFlat index has to be built against a populated
-  # table. Created on an empty one it has no centroids and semantic search
-  # returns unrelated products at similarity 0.000 -- a real production bug
-  # this repo already hit once.
+  # The seeder initializes an empty database before agents start.
   seeder:
-    image: ghcr.io/nitin27may/e-commerce-agents/orchestrator:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args:
+        AGENT_NAME: orchestrator
     working_dir: /app
     command: uv run --no-project python -m scripts.seed
     volumes:
@@ -117,7 +79,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       OAUTH_SEED_KEY: ${OAUTH_SEED_KEY:-dev-oauth-seed-change-me}
     restart: "no"
 
@@ -126,13 +88,17 @@ services:
   # Idle unless AUTH_MODE=oauth. Started anyway so flipping that one variable
   # works without also learning which profile to add.
   auth-server:
-    image: ghcr.io/nitin27may/e-commerce-agents/auth-server:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args:
+        AGENT_NAME: auth_server
+        AGENT_PORT: 8090
     ports: ["8090:8090"]
     depends_on:
       db: { condition: service_healthy }
       seeder: { condition: service_completed_successfully }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       AUTH_SERVER_ISSUER: http://auth-server:8090
       AUTH_RSA_KEY_SIZE: ${AUTH_RSA_KEY_SIZE:-2048}
       AUTH_SIGNING_KEY_ENCRYPTION_KEY: ${AUTH_SIGNING_KEY_ENCRYPTION_KEY:-}
@@ -146,7 +112,11 @@ services:
   # ── Orchestrator ──────────────────────────────────────────────────────────
 
   orchestrator:
-    image: ghcr.io/nitin27may/e-commerce-agents/orchestrator:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args:
+        AGENT_NAME: orchestrator
+        AGENT_PORT: 8080
     ports: ["8080:8080"]
     depends_on:
       db: { condition: service_healthy }
@@ -154,12 +124,14 @@ services:
       seeder: { condition: service_completed_successfully }
 
     environment: &agent-env
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       REDIS_URL: redis://redis:6379
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4.1}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_KEY: ${AZURE_OPENAI_KEY:-}
@@ -182,8 +154,8 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire:18889
       OTEL_SERVICE_NAME: ecommerce.orchestrator
       OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-true}
-      MAF_SESSION_BACKEND: ${MAF_SESSION_BACKEND:-postgres}
-      MAF_CHECKPOINT_BACKEND: ${MAF_CHECKPOINT_BACKEND:-postgres}
+      MAF_SESSION_BACKEND: ${MAF_SESSION_BACKEND:-mysql}
+      MAF_CHECKPOINT_BACKEND: ${MAF_CHECKPOINT_BACKEND:-mysql}
       ORCHESTRATION_MODE: ${ORCHESTRATION_MODE:-tool}
       RETURN_HITL_THRESHOLD: ${RETURN_HITL_THRESHOLD:-500}
       HANDOFF_AUTONOMOUS_MODE: ${HANDOFF_AUTONOMOUS_MODE:-true}
@@ -199,7 +171,9 @@ services:
   # ── Specialist agents ─────────────────────────────────────────────────────
 
   product-discovery:
-    image: ghcr.io/nitin27may/e-commerce-agents/product-discovery:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args: { AGENT_NAME: product_discovery, AGENT_PORT: 8081 }
     ports: ["8081:8081"]
     depends_on:
       db: { condition: service_healthy }
@@ -215,7 +189,9 @@ services:
       MCP_PRODUCT_REQUIRED_SCOPE: ${MCP_PRODUCT_REQUIRED_SCOPE:-mcp:product}
 
   order-management:
-    image: ghcr.io/nitin27may/e-commerce-agents/order-management:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args: { AGENT_NAME: order_management, AGENT_PORT: 8082 }
     ports: ["8082:8082"]
     depends_on:
       db: { condition: service_healthy }
@@ -226,7 +202,9 @@ services:
       OAUTH_CLIENT_ID: order-management
 
   pricing-promotions:
-    image: ghcr.io/nitin27may/e-commerce-agents/pricing-promotions:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args: { AGENT_NAME: pricing_promotions, AGENT_PORT: 8083 }
     ports: ["8083:8083"]
     depends_on:
       db: { condition: service_healthy }
@@ -237,7 +215,9 @@ services:
       OAUTH_CLIENT_ID: pricing-promotions
 
   review-sentiment:
-    image: ghcr.io/nitin27may/e-commerce-agents/review-sentiment:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args: { AGENT_NAME: review_sentiment, AGENT_PORT: 8084 }
     ports: ["8084:8084"]
     depends_on:
       db: { condition: service_healthy }
@@ -248,7 +228,9 @@ services:
       OAUTH_CLIENT_ID: review-sentiment
 
   inventory-fulfillment:
-    image: ghcr.io/nitin27may/e-commerce-agents/inventory-fulfillment:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      args: { AGENT_NAME: inventory_fulfillment, AGENT_PORT: 8085 }
     ports: ["8085:8085"]
     depends_on:
       db: { condition: service_healthy }
@@ -271,13 +253,20 @@ services:
   #   MCP_ENABLED=true docker compose -f docker-compose.demo.yml --profile mcp up
 
   mcp-product:
-    image: ghcr.io/nitin27may/e-commerce-agents/mcp-product:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      dockerfile: Dockerfile.mcp
+      args:
+        MCP_PACKAGE: ecommerce-mcp-product
+        MCP_DIR: packages/mcp-product
+        MCP_MODULE: ecommerce_mcp_product.server:app
+        MCP_PORT: 9000
     ports: ["9000:9000"]
     depends_on:
       db: { condition: service_healthy }
       seeder: { condition: service_completed_successfully }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       MCP_AUTH_ENABLED: ${MCP_AUTH_ENABLED:-false}
       AUTH_SERVER_ISSUER: http://auth-server:8090
       AUTH_SERVER_JWKS_URL: http://auth-server:8090/.well-known/jwks.json
@@ -296,13 +285,20 @@ services:
     profiles: ["mcp"]
 
   mcp-inventory:
-    image: ghcr.io/nitin27may/e-commerce-agents/mcp-inventory:${IMAGE_TAG:-latest}
+    build:
+      context: ./agents/python
+      dockerfile: Dockerfile.mcp
+      args:
+        MCP_PACKAGE: ecommerce-mcp-inventory
+        MCP_DIR: packages/mcp-inventory
+        MCP_MODULE: ecommerce_mcp_inventory.server:app
+        MCP_PORT: 9001
     ports: ["9001:9001"]
     depends_on:
       db: { condition: service_healthy }
       seeder: { condition: service_completed_successfully }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       MCP_AUTH_ENABLED: ${MCP_AUTH_ENABLED:-false}
       AUTH_SERVER_ISSUER: http://auth-server:8090
       AUTH_SERVER_JWKS_URL: http://auth-server:8090/.well-known/jwks.json
@@ -327,7 +323,8 @@ services:
   # runtime. The same image runs here and on Container Apps -- only this
   # variable changes. See docs/configuration.md.
   frontend:
-    image: ghcr.io/nitin27may/e-commerce-agents/frontend:${IMAGE_TAG:-latest}
+    build:
+      context: ./web
     ports: ["3000:3000"]
     environment:
       ORCHESTRATOR_URL: http://orchestrator:8080
@@ -335,4 +332,4 @@ services:
       orchestrator: { condition: service_started }
 
 volumes:
-  pgdata:
+  mysqldata:

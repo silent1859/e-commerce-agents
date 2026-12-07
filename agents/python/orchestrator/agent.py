@@ -67,7 +67,7 @@ async def call_specialist_agent(
 
     # Audit fix #14: stop forwarding a truncated copy of the conversation
     # history on every A2A call. The session id travels in the header; the
-    # specialist side rehydrates from Postgres via shared.agent_host when
+    # specialist side rehydrates from MySQL via shared.agent_host when
     # it needs prior context. Dropping the payload frees us from the 10-msg
     # / 500-char window that was silently losing context on long chats.
 

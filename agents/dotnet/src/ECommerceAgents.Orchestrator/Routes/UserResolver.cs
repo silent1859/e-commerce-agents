@@ -1,6 +1,6 @@
 using Dapper;
 using ECommerceAgents.Shared.Data;
-using Npgsql;
+using MySqlConnector;
 
 namespace ECommerceAgents.Orchestrator.Routes;
 
@@ -24,7 +24,7 @@ public static class UserResolver
         return await ResolveUserIdAsync(conn, email);
     }
 
-    public static async Task<Guid?> ResolveUserIdAsync(NpgsqlConnection conn, string email)
+    public static async Task<Guid?> ResolveUserIdAsync(MySqlConnection conn, string email)
     {
         var row = await conn.QueryFirstOrDefaultAsync<Guid?>(
             "SELECT id FROM users WHERE email = @email",

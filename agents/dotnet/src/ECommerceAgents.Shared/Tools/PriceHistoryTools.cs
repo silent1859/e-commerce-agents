@@ -54,7 +54,7 @@ public sealed class PriceHistoryTools(DatabasePool pool)
 
         var prices = (await conn.QueryAsync<decimal>(
             @"SELECT price FROM price_history
-              WHERE product_id = @id AND recorded_at >= NOW() - (@days || ' days')::interval
+              WHERE product_id = @id AND recorded_at >= NOW() - INTERVAL @days DAY
               ORDER BY recorded_at",
             new { id, days = days.ToString() }
         )).ToList();

@@ -10,7 +10,7 @@ Phase 7 step 06 replaces the ad-hoc last-10-messages forwarding in
 This module provides three storage backends selected by
 ``settings.MAF_SESSION_BACKEND``:
 
-* ``postgres`` — the existing ``messages`` + ``conversations`` tables.
+* ``mysql`` — the existing ``messages`` + ``conversations`` tables.
 * ``file``     — JSONL files under ``settings.MAF_SESSION_DIR`` (dev only).
 * ``memory``   — in-process dict (tests).
 
@@ -128,7 +128,7 @@ class FileSessionHistoryProvider(HistoryProvider):
                 fh.write("\n")
 
 
-class PostgresSessionHistoryProvider(HistoryProvider):
+class MySqlSessionHistoryProvider(HistoryProvider):
     """Adapter over the existing ``conversations``/``messages`` tables.
 
     Messages are stored with ``conversation_id = session_id`` (the caller
@@ -136,12 +136,12 @@ class PostgresSessionHistoryProvider(HistoryProvider):
     the ``role`` and first text-content string are persisted — that's
     what the existing UI reads and the canonical A2A wire format.
 
-    For the out-of-process specialist case the ``asyncpg`` connection
+    For the out-of-process specialist case the ``MySQL`` connection
     pool is passed in at construction time so tests can sub in their own
     fake pool. In production the pool comes from ``shared.db.get_pool()``.
     """
 
-    def __init__(self, pool, *, source_id: str = "postgres-history", max_history: int = 50) -> None:
+    def __init__(self, pool, *, source_id: str = "mysql-history", max_history: int = 50) -> None:
         super().__init__(source_id)
         self._pool = pool
         self._max_history = max_history
@@ -167,7 +167,7 @@ class PostgresSessionHistoryProvider(HistoryProvider):
                 SELECT role, content FROM (
                     SELECT role, content, created_at
                     FROM messages
-                    WHERE conversation_id = $1::uuid
+                    WHERE conversation_id = $1
                     ORDER BY created_at DESC
                     LIMIT $2
                 ) recent
@@ -196,7 +196,7 @@ class PostgresSessionHistoryProvider(HistoryProvider):
                 await conn.execute(
                     """
                     INSERT INTO messages (conversation_id, role, content)
-                    VALUES ($1::uuid, $2, $3)
+                    VALUES ($1, $2, $3)
                     """,
                     session_id,
                     str(msg.role),
@@ -210,19 +210,19 @@ class PostgresSessionHistoryProvider(HistoryProvider):
 def get_history_provider(*, pool: Any = None) -> HistoryProvider:
     """Return a ``HistoryProvider`` per ``settings.MAF_SESSION_BACKEND``.
 
-    - ``postgres`` requires a caller-provided asyncpg pool.
+    - ``mysql`` requires a caller-provided MySQL pool.
     - ``file`` uses ``settings.MAF_SESSION_DIR``.
     - ``memory`` is ephemeral — typically only in tests.
     """
     settings = _settings()
-    backend = (settings.MAF_SESSION_BACKEND or "postgres").lower()
-    if backend == "postgres":
+    backend = (settings.MAF_SESSION_BACKEND or "mysql").lower()
+    if backend == "mysql":
         if pool is None:
             raise ValueError(
-                "PostgresSessionHistoryProvider requires an asyncpg pool. "
+                "MySqlSessionHistoryProvider requires an MySQL pool. "
                 "Pass pool= explicitly or use MAF_SESSION_BACKEND=file|memory for local dev."
             )
-        return PostgresSessionHistoryProvider(pool)
+        return MySqlSessionHistoryProvider(pool)
     if backend == "file":
         return FileSessionHistoryProvider(settings.MAF_SESSION_DIR)
     if backend == "memory":

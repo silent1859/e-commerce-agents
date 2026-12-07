@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 from agent_framework import AgentResponse, Content, Message, ResponseStream
@@ -189,24 +189,24 @@ async def test_streaming_hook_fires_on_plain_iteration_to_exhaustion(monkeypatch
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     monkeypatch.setattr(shared_db, "_pool", clean_db)
     return clean_db
 
 
 @pytest_asyncio.fixture
-async def seeded_product(db_pool: asyncpg.Pool) -> dict:
+async def seeded_product(db_pool: ecommerce_db.Pool) -> dict:
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO products (name, description, category, brand, price, is_active)
-               VALUES ('Widget', 'A widget', 'Electronics', 'Acme', 49.99, TRUE)
-               RETURNING id, name, price""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO products (id, name, description, category, brand, price, is_active)
+               VALUES ($1, 'Widget', 'A widget', 'Electronics', 'Acme', 49.99, TRUE)""",
+            "SELECT id, name, price FROM products WHERE id = $1",
         )
         return dict(row)
 
 
 @pytest.mark.asyncio
-async def test_enforce_mode_strips_a_fabricated_card(monkeypatch: pytest.MonkeyPatch, db_pool: asyncpg.Pool) -> None:
+async def test_enforce_mode_strips_a_fabricated_card(monkeypatch: pytest.MonkeyPatch, db_pool: ecommerce_db.Pool) -> None:
     monkeypatch.setattr(settings, "GROUNDING_MODE", "enforce")
     response = _text_response(
         "Here you go:\n"
@@ -227,7 +227,7 @@ async def test_enforce_mode_strips_a_fabricated_card(monkeypatch: pytest.MonkeyP
 
 @pytest.mark.asyncio
 async def test_enforce_mode_corrects_a_wrong_price(
-    monkeypatch: pytest.MonkeyPatch, db_pool: asyncpg.Pool, seeded_product: dict,
+    monkeypatch: pytest.MonkeyPatch, db_pool: ecommerce_db.Pool, seeded_product: dict,
 ) -> None:
     monkeypatch.setattr(settings, "GROUNDING_MODE", "enforce")
     pid = str(seeded_product["id"])

@@ -51,7 +51,7 @@ public static class OrderRoutes
               JOIN users u ON o.user_id = u.id
               LEFT JOIN order_items oi ON oi.order_id = o.id
               WHERE u.email = @email
-                AND (@status::text IS NULL OR o.status = @status)
+                AND (@status IS NULL OR o.status = @status)
               GROUP BY o.id
               ORDER BY o.created_at DESC
               LIMIT @limit OFFSET @offset",
@@ -70,7 +70,7 @@ public static class OrderRoutes
         var total = await conn.ExecuteScalarAsync<int>(
             @"SELECT COUNT(*) FROM orders o
               JOIN users u ON o.user_id = u.id
-              WHERE u.email = @email AND (@status::text IS NULL OR o.status = @status)",
+              WHERE u.email = @email AND (@status IS NULL OR o.status = @status)",
             new { email, status }
         );
         return Results.Ok(new { orders = rows, total });
@@ -294,10 +294,8 @@ public static class OrderRoutes
         var labelToken = Guid.NewGuid().ToString("N")[..12];
         var labelUrl = $"/api/returns/{labelToken}/label";
         var total = (decimal)order.total;
-        var returnId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO returns (order_id, user_id, reason, status, return_label_url, refund_method, refund_amount)
-              VALUES (@oid, @uid, @reason, 'requested', @label, @method, @total)
-              RETURNING id",
+        var returnId = await conn.InsertAsync(@"INSERT INTO returns (id, order_id, user_id, reason, status, return_label_url, refund_method, refund_amount)
+              VALUES (@insertId, @oid, @uid, @reason, 'requested', @label, @method, @total)",
             new
             {
                 oid = orderId,

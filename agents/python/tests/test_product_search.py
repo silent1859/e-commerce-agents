@@ -1,11 +1,10 @@
-"""Full-text and hybrid (RRF) product search — real Postgres, no LLM.
+"""Full-text and hybrid (RRF) product search using real MySQL.
 
 Guards the regression that motivated the FTS work. `search_products` used to
 AND a `%word%` ILIKE per query word, which failed two ways:
 
 - **No stemming.** "noise cancellation" never substring-matches a product
-  described as "noise cancelling", so the query returned nothing. Postgres
-  stems both to the lexeme `cancel`.
+  described as "noise cancelling", so the query returned nothing. The ngram index also considers matching terms.
 - **All terms required.** One query word absent from the whole catalog
   ("bluetooth") zeroed out the entire result set.
 
@@ -22,8 +21,11 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
+from openai import APIConnectionError
 
 import shared.db as shared_db
 from product_discovery import tools as pd_tools
@@ -101,7 +103,7 @@ async def _seed_catalog(pool: Any) -> None:
 async def _seed_embedding(pool: Any, product_id: uuid.UUID, vector: list[float]) -> None:
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO product_embeddings (product_id, embedding) VALUES ($1, $2::vector)",
+            "INSERT INTO product_embeddings (product_id, embedding, embedding_model) VALUES ($1, $2, 'text-embedding-3-small')",
             product_id, str(vector),
         )
 
@@ -115,8 +117,16 @@ def _unit_vector(index: int) -> list[float]:
 
 
 @pytest.fixture
-def _pool(monkeypatch: pytest.MonkeyPatch, clean_db: Any) -> Any:
+async def _pool(monkeypatch: pytest.MonkeyPatch, clean_db: Any) -> Any:
+    # TRUNCATE resets InnoDB's full-text statistics for ranking assertions.
+    async with clean_db.acquire() as conn:
+        await conn.execute("SET FOREIGN_KEY_CHECKS=0")
+        try:
+            await conn.execute("TRUNCATE TABLE products")
+        finally:
+            await conn.execute("SET FOREIGN_KEY_CHECKS=1")
     monkeypatch.setattr(shared_db, "_pool", clean_db)
+    monkeypatch.setattr(pd_tools, "get_embedding_profile", lambda: "text-embedding-3-small")
     return clean_db
 
 
@@ -160,7 +170,7 @@ async def test_relevance_beats_rating(_pool: Any) -> None:
 
 
 async def test_name_weight_outranks_description_weight(_pool: Any) -> None:
-    """search_vector weights name=A above description=C, so the product whose
+    """The name match carries a higher weight, so the product whose
     *name* carries the terms ranks above the one that only describes them."""
     await _seed_catalog(_pool)
 
@@ -168,6 +178,18 @@ async def test_name_weight_outranks_description_weight(_pool: Any) -> None:
 
     ids = [r["id"] for r in results]
     assert ids.index(str(EXACT)) < ids.index(str(ANC))
+
+
+async def test_chinese_ngram_search(_pool: Any) -> None:
+    await _seed_catalog(_pool)
+    await _pool.execute(
+        "UPDATE products SET name = $1, description = $2 WHERE id = $3",
+        "无线降噪耳机", "支持主动降噪的无线耳机", ANC,
+    )
+
+    results = await pd_tools.search_products(query="降噪耳机")
+
+    assert results[0]["id"] == str(ANC)
 
 
 async def test_filters_compose_with_query(_pool: Any) -> None:
@@ -276,6 +298,41 @@ async def test_hybrid_returns_vector_only_match(_pool: Any, _stub_embeddings: No
     by_id = {r["id"]: r for r in results}
     assert str(KETTLE) in by_id
     assert by_id[str(KETTLE)]["similarity"] is not None
+
+
+async def test_hybrid_keeps_full_text_search_when_bge_is_offline(_pool: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _seed_catalog(_pool)
+    await _seed_embedding(_pool, KETTLE, _unit_vector(0))
+    request = httpx.Request("POST", "http://localhost:8000/v1/embeddings")
+    create = AsyncMock(side_effect=APIConnectionError(request=request))
+    monkeypatch.setattr(pd_tools, "create_embedding_client", Mock(return_value=Mock(embeddings=Mock(create=create))))
+
+    results = await pd_tools.semantic_search(query="noise cancellation headphones", limit=10)
+
+    create.assert_awaited_once()
+    assert str(ANC) in {result["id"] for result in results}
+    assert str(KETTLE) not in {result["id"] for result in results}
+    assert all(result["similarity"] is None for result in results)
+
+
+async def test_hybrid_scores_each_valid_embedding_before_selecting_the_best(_pool: Any, _stub_embeddings: None) -> None:
+    await _seed_catalog(_pool)
+    await _seed_embedding(_pool, ANC, _unit_vector(1))
+    boosted = _unit_vector(0)
+    boosted[0] = 3.0
+    await _seed_embedding(_pool, ANC, boosted)
+    await _seed_embedding(_pool, DECOY, [0.0] * 1536)
+    await _seed_embedding(_pool, KETTLE, [1.0])
+    await _seed_embedding(_pool, EXACT, [-2.0] + [0.0] * 1535)
+
+    results = await pd_tools.semantic_search(query="noise cancellation headphones", limit=10)
+    similarities = {result["id"]: result["similarity"] for result in results}
+
+    assert len(results) == len(similarities)
+    assert similarities[str(ANC)] == 1.0
+    assert similarities[str(EXACT)] == -1.0
+    assert similarities[str(DECOY)] is None
+    assert str(KETTLE) not in similarities
 
 
 async def test_both_arms_outrank_single_arm(_pool: Any, _stub_embeddings: None) -> None:

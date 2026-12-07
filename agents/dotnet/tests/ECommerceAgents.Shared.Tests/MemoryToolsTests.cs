@@ -19,16 +19,16 @@ namespace ECommerceAgents.Shared.Tests;
 /// anything on this backend. Every memory it displayed had been written by the Python
 /// stack against the shared database.
 /// </remarks>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class MemoryToolsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private MemoryTools _tools = null!;
     private const string Email = "memory@example.com";
     private const string Other = "someone.else@example.com";
 
-    public MemoryToolsTests(PostgresFixture pg) => _pg = pg;
+    public MemoryToolsTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -36,7 +36,7 @@ public sealed class MemoryToolsTests : IAsyncLifetime
         _tools = new MemoryTools(_pool);
 
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE agent_memories, users RESTART IDENTITY CASCADE");
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE agent_memories; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1");
         foreach (var email in new[] { Email, Other })
         {
             await conn.ExecuteAsync(

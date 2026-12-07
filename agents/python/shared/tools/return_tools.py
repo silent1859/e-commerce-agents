@@ -70,7 +70,7 @@ async def check_return_eligibility(
 
         if delivered_entry:
             days_since = await conn.fetchval(
-                "SELECT EXTRACT(DAY FROM NOW() - $1::timestamptz)::int",
+                "SELECT TIMESTAMPDIFF(DAY, $1, UTC_TIMESTAMP(6))",
                 delivered_entry["timestamp"],
             )
             if days_since > 30:
@@ -149,10 +149,9 @@ async def initiate_return(
             label_token = uuid.uuid4().hex[:12]
             return_label_url = f"/api/returns/{label_token}/label"
 
-            return_id = await conn.fetchval(
-                """INSERT INTO returns (order_id, user_id, reason, status, return_label_url, refund_method, refund_amount)
-                   VALUES ($1, $2, $3, 'requested', $4, $5, $6)
-                   RETURNING id""",
+            return_id = await conn.insert(
+                """INSERT INTO returns (id, order_id, user_id, reason, status, return_label_url, refund_method, refund_amount)
+                   VALUES ($1, $2, $3, $4, 'requested', $5, $6, $7)""",
                 order_id, order["user_id"], reason, return_label_url, refund_method, order["total"],
             )
             await conn.execute(

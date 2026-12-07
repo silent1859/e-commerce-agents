@@ -71,12 +71,12 @@ internal static class HitlActionExecutor
                 {
                     return Failure("Order not found or already processed.");
                 }
-                var row = await conn.QueryFirstOrDefaultAsync(
+                var row = await conn.UpdateAndFetchAsync(
                     @"UPDATE orders SET status = 'cancelled'
                       WHERE id = @id
                         AND user_id = (SELECT id FROM users WHERE email = @email)
-                        AND status IN ('placed', 'confirmed')
-                      RETURNING id, status, total",
+                        AND status IN ('placed', 'confirmed')",
+                    "SELECT id, status, total FROM orders WHERE id = @id",
                     new { id = orderGuid, email = userEmail }
                 );
                 if (row is null)
@@ -99,10 +99,10 @@ internal static class HitlActionExecutor
                 {
                     return Failure("Order not found.");
                 }
-                var row = await conn.QueryFirstOrDefaultAsync(
+                var row = await conn.UpdateAndFetchAsync(
                     @"UPDATE orders SET status = 'refunded'
-                      WHERE id = @id AND user_id = (SELECT id FROM users WHERE email = @email)
-                      RETURNING id, total",
+                      WHERE id = @id AND user_id = (SELECT id FROM users WHERE email = @email)",
+                    "SELECT id, total FROM orders WHERE id = @id",
                     new { id = orderGuid, email = userEmail }
                 );
                 if (row is null)
@@ -125,12 +125,10 @@ internal static class HitlActionExecutor
                 {
                     return Failure("Order not found.");
                 }
-                var returnId = await conn.QueryFirstOrDefaultAsync<Guid?>(
-                    @"INSERT INTO returns (order_id, user_id, reason, status, refund_method)
-                      SELECT o.id, o.user_id, @reason, 'approved', 'original_payment'
+                var returnId = await conn.InsertIfSelectedAsync(@"INSERT INTO returns (id, order_id, user_id, reason, status, refund_method)
+                      SELECT @insertId, o.id, o.user_id, @reason, 'approved', 'original_payment'
                       FROM orders o JOIN users u ON o.user_id = u.id
-                      WHERE o.id = @id AND u.email = @email
-                      RETURNING id",
+                      WHERE o.id = @id AND u.email = @email",
                     new { id = orderGuid, email = userEmail, reason }
                 );
                 if (returnId is null)
@@ -156,7 +154,7 @@ internal static class HitlActionExecutor
                         ? addr.GetRawText()
                         : "{}";
                 var affected = await conn.ExecuteAsync(
-                    @"UPDATE orders SET shipping_address = @json::jsonb
+                    @"UPDATE orders SET shipping_address = @json
                       WHERE id = @id
                         AND user_id = (SELECT id FROM users WHERE email = @email)
                         AND status NOT IN ('shipped', 'delivered', 'cancelled')",

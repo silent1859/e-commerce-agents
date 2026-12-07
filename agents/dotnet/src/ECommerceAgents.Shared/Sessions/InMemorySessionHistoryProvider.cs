@@ -4,7 +4,7 @@ namespace ECommerceAgents.Shared.Sessions;
 
 /// <summary>
 /// Ephemeral per-process history store. Useful in tests and local dev
-/// when you don't want a Postgres dependency for session replay.
+/// when you don't want a MySql dependency for session replay.
 /// </summary>
 public sealed class InMemorySessionHistoryProvider : ISessionHistoryProvider
 {

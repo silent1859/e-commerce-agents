@@ -81,8 +81,8 @@ def test_azure_deployment_alias_accepts_deployment_name(monkeypatch) -> None:
 
 def test_maf_feature_flags_have_safe_defaults(monkeypatch) -> None:
     settings = _reload_settings(monkeypatch)
-    assert settings.MAF_SESSION_BACKEND == "postgres"
-    assert settings.MAF_CHECKPOINT_BACKEND == "postgres"
+    assert settings.MAF_SESSION_BACKEND == "mysql"
+    assert settings.MAF_CHECKPOINT_BACKEND == "mysql"
     assert settings.RETURN_HITL_THRESHOLD == 500.0
     assert settings.HANDOFF_AUTONOMOUS_MODE is True
     assert settings.WORKFLOW_VISUALIZATION_ON_BUILD is False

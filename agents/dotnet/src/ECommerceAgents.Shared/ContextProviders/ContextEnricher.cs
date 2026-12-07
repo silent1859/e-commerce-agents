@@ -50,7 +50,7 @@ public sealed class ContextEnricher(DatabasePool pool)
 
     // ─────────────────────── providers ───────────────────────
 
-    private static async Task<UserProfile?> GetUserProfileAsync(Npgsql.NpgsqlConnection conn, string email)
+    private static async Task<UserProfile?> GetUserProfileAsync(MySqlConnector.MySqlConnection conn, string email)
     {
         var row = await conn.QueryFirstOrDefaultAsync(
             "SELECT name, role, loyalty_tier, total_spend FROM users WHERE email = @email",
@@ -67,7 +67,7 @@ public sealed class ContextEnricher(DatabasePool pool)
     }
 
     private static async Task<List<RecentOrder>> GetRecentOrdersAsync(
-        Npgsql.NpgsqlConnection conn,
+        MySqlConnector.MySqlConnection conn,
         string email,
         int limit
     )
@@ -89,7 +89,7 @@ public sealed class ContextEnricher(DatabasePool pool)
     }
 
     private static async Task<List<MemoryEntry>> GetMemoriesAsync(
-        Npgsql.NpgsqlConnection conn,
+        MySqlConnector.MySqlConnection conn,
         string email,
         int limit
     )

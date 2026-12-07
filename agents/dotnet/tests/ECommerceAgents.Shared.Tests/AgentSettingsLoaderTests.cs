@@ -9,7 +9,7 @@ namespace ECommerceAgents.Shared.Tests;
 /// Covers a real bug found while live-verifying the .NET docker-compose
 /// stack: <c>docker-compose.dotnet.yml</c> supplies Redis via
 /// <c>ConnectionStrings__Redis</c> (double-underscore env-var binding,
-/// same convention already used for Postgres), but the loader previously
+/// same convention already used for MySql), but the loader previously
 /// read only the <c>REDIS_URL</c> env var — so the compose-supplied value
 /// was silently never picked up. Mirrors <see cref="AgentSettings.DatabaseUrl"/>'s
 /// existing (and already-correct) precedence.

@@ -9,13 +9,13 @@ using Xunit;
 
 namespace ECommerceAgents.InventoryFulfillment.Tests;
 
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class InventoryToolsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private InventoryTools _tools = null!;
     private const string Email = "tester@example.com";
@@ -24,7 +24,7 @@ public sealed class InventoryToolsTests : IAsyncLifetime
     private Guid _orderShippedId;
     private Guid _orderPlacedId;
 
-    public InventoryToolsTests(PostgresFixture pg)
+    public InventoryToolsTests(MySqlFixture pg)
     {
         _pg = pg;
         RequestContext.CurrentUserEmail = Email;
@@ -52,9 +52,7 @@ public sealed class InventoryToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, orders, restock_schedule,
-                       warehouse_inventory, shipping_rates, carriers, warehouses,
-                       products, users, tool_approval_requests RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE restock_schedule; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE shipping_rates; TRUNCATE TABLE carriers; TRUNCATE TABLE warehouses; TRUNCATE TABLE products; TRUNCATE TABLE users; TRUNCATE TABLE tool_approval_requests; SET FOREIGN_KEY_CHECKS=1"
         );
         RequestContext.CurrentUserEmail = "";
         RequestContext.CurrentUserRole = "";
@@ -284,29 +282,18 @@ public sealed class InventoryToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, orders, restock_schedule,
-                       warehouse_inventory, shipping_rates, carriers, warehouses,
-                       products, users, tool_approval_requests RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE restock_schedule; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE shipping_rates; TRUNCATE TABLE carriers; TRUNCATE TABLE warehouses; TRUNCATE TABLE products; TRUNCATE TABLE users; TRUNCATE TABLE tool_approval_requests; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        var userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES (@email, 'x', 'Tester', 'customer')
-              RETURNING id",
+        var userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, @email, 'x', 'Tester', 'customer')",
             new { email = Email }
         );
-        _productId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Headphones', 'Sample', 'Electronics', 'X', 200)
-              RETURNING id"
-        );
+        _productId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Headphones', 'Sample', 'Electronics', 'X', 200)", new { });
 
-        var eastWh = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO warehouses (name, location, region) VALUES ('East', 'Richmond, VA', 'east') RETURNING id"
-        );
-        var westWh = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO warehouses (name, location, region) VALUES ('West', 'San Jose, CA', 'west') RETURNING id"
-        );
+        var eastWh = await conn.InsertAsync("INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'East', 'Richmond, VA', 'east')", new { });
+        var westWh = await conn.InsertAsync("INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'West', 'San Jose, CA', 'west')", new { });
 
         await conn.ExecuteAsync(
             @"INSERT INTO warehouse_inventory (warehouse_id, product_id, quantity)
@@ -318,22 +305,16 @@ public sealed class InventoryToolsTests : IAsyncLifetime
         await conn.ExecuteAsync(
             @"INSERT INTO restock_schedule (product_id, warehouse_id, expected_quantity, expected_date)
               VALUES (@pid, @east, 50, DATE '2000-01-01'),
-                     (@pid, @east, 30, CURRENT_DATE + INTERVAL '7 days'),
-                     (@pid, @west, 20, CURRENT_DATE + INTERVAL '14 days')",
+                     (@pid, @east, 30, CURRENT_DATE + INTERVAL 7 DAY),
+                     (@pid, @west, 20, CURRENT_DATE + INTERVAL 14 DAY)",
             new { pid = _productId, east = eastWh, west = westWh }
         );
 
         // Three carriers across one route (east → west). Standard cheapest,
         // Overnight fastest.
-        var standardId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO carriers (name, speed_tier, base_rate) VALUES ('Standard', 'standard', 5) RETURNING id"
-        );
-        var expressId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO carriers (name, speed_tier, base_rate) VALUES ('Express', 'express', 12) RETURNING id"
-        );
-        var overnightId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO carriers (name, speed_tier, base_rate) VALUES ('Overnight', 'overnight', 25) RETURNING id"
-        );
+        var standardId = await conn.InsertAsync("INSERT INTO carriers (id, name, speed_tier, base_rate) VALUES (@insertId, 'Standard', 'standard', 5)", new { });
+        var expressId = await conn.InsertAsync("INSERT INTO carriers (id, name, speed_tier, base_rate) VALUES (@insertId, 'Express', 'express', 12)", new { });
+        var overnightId = await conn.InsertAsync("INSERT INTO carriers (id, name, speed_tier, base_rate) VALUES (@insertId, 'Overnight', 'overnight', 25)", new { });
 
         await conn.ExecuteAsync(
             @"INSERT INTO shipping_rates
@@ -348,21 +329,19 @@ public sealed class InventoryToolsTests : IAsyncLifetime
         );
 
         const string addr = "{\"street\":\"100 Test\",\"city\":\"SF\",\"state\":\"CA\",\"zip\":\"94105\",\"country\":\"US\"}";
-        _orderPlacedId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@uid, 'placed', 200, @addr::jsonb) RETURNING id",
+        _orderPlacedId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @uid, 'placed', 200, @addr)",
             new { uid = userId, addr }
         );
-        _orderShippedId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address, shipping_carrier, tracking_number)
-              VALUES (@uid, 'shipped', 200, @addr::jsonb, 'Express', 'TRK123') RETURNING id",
+        _orderShippedId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address, shipping_carrier, tracking_number)
+              VALUES (@insertId, @uid, 'shipped', 200, @addr, 'Express', 'TRK123')",
             new { uid = userId, addr }
         );
 
         await conn.ExecuteAsync(
             @"INSERT INTO order_status_history (order_id, status, notes, location, timestamp)
-              VALUES (@oid, 'placed',  'Order placed',  'East DC', NOW() - INTERVAL '3 days'),
-                     (@oid, 'shipped', 'Out of dock',   'East DC', NOW() - INTERVAL '1 day')",
+              VALUES (@oid, 'placed',  'Order placed',  'East DC', NOW() - INTERVAL 3 DAY),
+                     (@oid, 'shipped', 'Out of dock',   'East DC', NOW() - INTERVAL 1 DAY)",
             new { oid = _orderShippedId }
         );
     }

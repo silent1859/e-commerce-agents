@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import uuid
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 
@@ -35,7 +35,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     """Inject clean_db into shared.db so get_pool() resolves for allowed-role calls."""
     monkeypatch.setattr(shared_db, "_pool", clean_db)
     return clean_db
@@ -58,7 +58,7 @@ async def test_draft_seller_response_denied_for_customer() -> None:
     assert "seller" in result["required_roles"]
 
 
-async def test_draft_seller_response_allowed_for_seller(db_pool: asyncpg.Pool) -> None:
+async def test_draft_seller_response_allowed_for_seller(db_pool: ecommerce_db.Pool) -> None:
     current_user_role.set("seller")
     result = await draft_seller_response(review_id=str(uuid.uuid4()))
     # Guard passed through to real logic (a random id simply isn't found).
@@ -66,7 +66,7 @@ async def test_draft_seller_response_allowed_for_seller(db_pool: asyncpg.Pool) -
     assert result["error"].startswith("Review not found")
 
 
-async def test_draft_seller_response_allowed_for_admin(db_pool: asyncpg.Pool) -> None:
+async def test_draft_seller_response_allowed_for_admin(db_pool: ecommerce_db.Pool) -> None:
     current_user_role.set("admin")
     result = await draft_seller_response(review_id=str(uuid.uuid4()))
     assert result["error"] != "permission_denied"

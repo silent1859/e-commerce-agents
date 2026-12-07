@@ -245,7 +245,7 @@ public static class AgentHost
     /// history forwarded on the A2A payload (already stamped into
     /// <see cref="RequestContext.CurrentHistory"/> by the <c>/message:send</c>
     /// handler above); if the caller didn't forward one, rehydrate it straight
-    /// from Postgres via the session id header. Mirrors Python's
+    /// from MySql via the session id header. Mirrors Python's
     /// <c>body.get("history", None)</c> → <c>_rehydrate_history_from_session</c>
     /// fallback (audit fix #14) exactly.
     /// </summary>

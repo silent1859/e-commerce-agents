@@ -13,20 +13,22 @@ Simulates the race directly: pulls one real chunk off the generator (proving
 the agent had already produced text), then injects
 ``asyncio.CancelledError`` at that exact suspension point via
 ``agen.athrow(...)`` — precisely what Starlette's disconnect handling does —
-and asserts the assistant's partial response still lands in Postgres.
+and asserts the assistant's partial response still lands in MySQL.
 
-Real Postgres (clean_db), same pattern as test_chat_stream_delta_dedup.py.
+Real MySQL (clean_db), same pattern as test_chat_stream_delta_dedup.py.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
 import pytest
 
 from orchestrator.routes import chat as chat_module
 from orchestrator.routes.chat import ChatRequest, chat_stream
+from shared.context import current_steps
 
 
 class _NeverDisconnectsRequest:
@@ -63,6 +65,9 @@ async def test_partial_response_is_persisted_after_mid_stream_cancellation(
     partial_text = "Here's what I found so far about the Sony WH-1000XM5: "
 
     async def _fake_run_agent_native_stream(agent, message, history=None, metadata_box=None):
+        steps = current_steps.get()
+        assert steps is not None
+        steps.append({"agent": "product-discovery", "tool_name": "semantic_search", "_live": True})
         yield partial_text
         # A real disconnect would cancel this task via agent_task.cancel()
         # in chat.py's finally block before it ever resumes past here — the
@@ -94,7 +99,13 @@ async def test_partial_response_is_persisted_after_mid_stream_cancellation(
     await _wait_for_persist_tasks_to_drain()
 
     row = await clean_db.fetchrow(
-        "SELECT content FROM messages WHERE role = 'assistant' ORDER BY created_at DESC LIMIT 1"
+        """SELECT content, agents_involved, metadata FROM messages
+           WHERE role = 'assistant' ORDER BY created_at DESC LIMIT 1"""
     )
     assert row is not None, "the partial assistant response must still be persisted after a mid-stream disconnect"
     assert row["content"] == partial_text
+    assert row["agents_involved"] == ["orchestrator", "product-discovery"]
+    assert json.loads(row["metadata"]) == {
+        "agents_involved": ["orchestrator", "product-discovery"],
+        "steps": [{"agent": "product-discovery", "tool_name": "semantic_search"}],
+    }

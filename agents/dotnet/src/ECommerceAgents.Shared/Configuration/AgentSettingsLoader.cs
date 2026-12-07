@@ -81,8 +81,8 @@ public static class AgentSettingsLoader
         }
 
         var databaseUrl =
-            config.GetConnectionString("Postgres")
-            ?? Get("DATABASE_URL", "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents");
+            config.GetConnectionString("MySql")
+            ?? Get("DATABASE_URL", "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents");
         var redisUrl =
             config.GetConnectionString("Redis")
             ?? Get("REDIS_URL", "redis://localhost:6379");
@@ -97,6 +97,8 @@ public static class AgentSettingsLoader
             Record = Get("RECORD", "false").Equals("true", StringComparison.OrdinalIgnoreCase),
             ReplayRecordProvider = Get("REPLAY_RECORD_PROVIDER", "azure").ToLowerInvariant(),
             LlmModel = Get("LLM_MODEL", "gpt-4.1"),
+            EmbeddingBaseUrl = Get("EMBEDDING_BASE_URL"),
+            EmbeddingApiKey = Get("EMBEDDING_API_KEY"),
             EmbeddingModel = Get("EMBEDDING_MODEL", "text-embedding-3-small"),
             OpenAiApiKey = Get("OPENAI_API_KEY"),
             LlmBaseUrl = Get("LLM_BASE_URL"),
@@ -149,9 +151,9 @@ public static class AgentSettingsLoader
             Environment = Get("ENVIRONMENT", "development"),
             LogLevel = Get("LOG_LEVEL", "INFO"),
 
-            MafSessionBackend = Get("MAF_SESSION_BACKEND", "postgres").ToLowerInvariant(),
+            MafSessionBackend = Get("MAF_SESSION_BACKEND", "mysql").ToLowerInvariant(),
             MafSessionDir = Get("MAF_SESSION_DIR", "./.sessions"),
-            MafCheckpointBackend = Get("MAF_CHECKPOINT_BACKEND", "postgres").ToLowerInvariant(),
+            MafCheckpointBackend = Get("MAF_CHECKPOINT_BACKEND", "mysql").ToLowerInvariant(),
             MafCheckpointDir = Get("MAF_CHECKPOINT_DIR", "./.checkpoints"),
             ReturnHitlThreshold = GetDouble("RETURN_HITL_THRESHOLD", 500.0),
             HandoffAutonomousMode = GetBool("HANDOFF_AUTONOMOUS_MODE", true),

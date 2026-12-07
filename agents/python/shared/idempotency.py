@@ -11,11 +11,11 @@ problem: it stops two simultaneous attempts from both succeeding, but a
 "already refunded" error today instead of replaying the original success.
 
 The protocol, backed by the ``idempotency_keys`` table
-(``docker/postgres/init.sql``):
+(``docker/mysql/init.sql``):
 
-1. **Reserve.** ``INSERT ... ON CONFLICT (key) DO NOTHING RETURNING key``.
-   If a row comes back, this caller won the race and should proceed.
-2. **Conflict.** If no row comes back, a request with this exact key
+1. **Reserve.** ``INSERT ... with a unique key``.
+   If the insert succeeds, this caller won the race and should proceed.
+2. **Conflict.** On a duplicate-key error, a request with this exact key
    already exists. If its status is ``completed``, replay the cached
    ``result`` instead of re-executing. If it's still ``in_progress`` and
    young, refuse — a concurrent duplicate is already running. If it's
@@ -42,6 +42,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, ParamSpec, TypeVar
+
+from ecommerce_db import IntegrityError
 
 logger = logging.getLogger(__name__)
 
@@ -72,19 +74,20 @@ def _bound_args(fn: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str,
 
 async def _reserve(pool: Any, key: str, scope: str) -> tuple[bool, dict[str, Any] | None]:
     """Try to claim `key`. Returns (reserved, conflict_or_cached_result)."""
-    row = await pool.fetchrow(
-        """INSERT INTO idempotency_keys (key, scope, status)
-           VALUES ($1, $2, 'in_progress')
-           ON CONFLICT (key) DO NOTHING
-           RETURNING key""",
-        key,
-        scope,
-    )
-    if row is not None:
+    try:
+        await pool.execute(
+            "INSERT INTO idempotency_keys (`key`, scope, status) VALUES ($1, $2, 'in_progress')",
+            key,
+            scope,
+        )
+    except IntegrityError as exc:
+        if exc.args[0] != 1062:
+            raise
+    else:
         return True, None
 
     existing = await pool.fetchrow(
-        "SELECT status, result, created_at FROM idempotency_keys WHERE key = $1",
+        "SELECT status, result, created_at FROM idempotency_keys WHERE `key` = $1",
         key,
     )
     if existing is None:
@@ -93,7 +96,7 @@ async def _reserve(pool: Any, key: str, scope: str) -> tuple[bool, dict[str, Any
         return await _reserve(pool, key, scope)
 
     if existing["status"] == "completed":
-        # asyncpg returns JSONB columns as raw JSON text by default (no
+        # MySQL returns JSON columns as raw JSON text by default (no
         # codec registered on this pool) — decode explicitly. `dict(...)`
         # on a JSON string silently "succeeds" at iterating its characters
         # and raises a confusing ValueError instead of a clear decode
@@ -105,14 +108,13 @@ async def _reserve(pool: Any, key: str, scope: str) -> tuple[bool, dict[str, Any
 
     age = datetime.now(UTC) - existing["created_at"]
     if age > _STALE_AFTER:
-        taken = await pool.fetchrow(
-            """UPDATE idempotency_keys SET created_at = NOW()
-               WHERE key = $1 AND status = 'in_progress' AND created_at = $2
-               RETURNING key""",
+        taken = await pool.execute(
+            """UPDATE idempotency_keys SET created_at = NOW(6)
+               WHERE `key` = $1 AND status = 'in_progress' AND created_at = $2""",
             key,
             existing["created_at"],
         )
-        if taken is not None:
+        if taken:
             logger.warning("idempotency.reclaimed_stale scope=%s key=%s age_s=%.1f", scope, key, age.total_seconds())
             return True, None
         # Someone else reclaimed it first (or completed it) between our
@@ -125,7 +127,7 @@ async def _reserve(pool: Any, key: str, scope: str) -> tuple[bool, dict[str, Any
 
 async def _complete(pool: Any, key: str, result: dict[str, Any]) -> None:
     await pool.execute(
-        "UPDATE idempotency_keys SET status = 'completed', result = $2::jsonb, completed_at = NOW() WHERE key = $1",
+        "UPDATE idempotency_keys SET status = 'completed', result = $2, completed_at = NOW() WHERE `key` = $1",
         key,
         json.dumps(result),
     )
@@ -134,7 +136,7 @@ async def _complete(pool: Any, key: str, result: dict[str, Any]) -> None:
 async def _release(pool: Any, key: str) -> None:
     """Undo a reservation after the wrapped call raised, so a real retry isn't blocked forever."""
     await pool.execute(
-        "DELETE FROM idempotency_keys WHERE key = $1 AND status = 'in_progress'",
+        "DELETE FROM idempotency_keys WHERE `key` = $1 AND status = 'in_progress'",
         key,
     )
 

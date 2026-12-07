@@ -3,7 +3,7 @@
 ``ClientCredentialsGrant`` needs no customization — authlib's built-in
 implementation is complete for our purposes and is registered as-is in
 ``server.py``. The other two grants need user/token lookups against
-Postgres, bridged from authlib's synchronous callbacks via ``_bridge``
+MySQL, bridged from authlib's synchronous callbacks via ``_bridge``
 (see its module docstring for why).
 """
 

@@ -232,20 +232,20 @@ async def get_sentiment_trend(
             return {"error": f"Product not found: {product_id}"}
 
         rows = await conn.fetch(
-            """SELECT DATE_TRUNC('month', created_at) as month,
+            """SELECT DATE_FORMAT(created_at, '%Y-%m') as month,
                       AVG(rating) as avg_rating,
                       COUNT(*) as review_count
                FROM reviews
                WHERE product_id = $1
-                 AND created_at >= NOW() - ($2 || ' months')::interval
-               GROUP BY DATE_TRUNC('month', created_at)
+                 AND created_at >= NOW() - INTERVAL $2 MONTH
+               GROUP BY DATE_FORMAT(created_at, '%Y-%m')
                ORDER BY month ASC""",
             product_id, str(months),
         )
 
         trend_data = [
             {
-                "month": r["month"].strftime("%Y-%m"),
+                "month": r["month"],
                 "average_rating": round(float(r["avg_rating"]), 2),
                 "review_count": r["review_count"],
             }
@@ -421,7 +421,7 @@ async def search_reviews(
                FROM reviews r
                JOIN users u ON r.user_id = u.id
                WHERE r.product_id = $1
-                 AND (r.title ILIKE $2 OR r.body ILIKE $2)
+                 AND (LOWER(r.title) LIKE LOWER($2) OR LOWER(r.body) LIKE LOWER($2))
                ORDER BY r.helpful_count DESC, r.created_at DESC
                LIMIT 20""",
             product_id, f"%{keyword}%",
@@ -553,7 +553,7 @@ async def compare_product_reviews(
             # Recent trend (last 3 months avg)
             recent_avg = await conn.fetchval(
                 """SELECT AVG(rating) FROM reviews
-                   WHERE product_id = $1 AND created_at >= NOW() - INTERVAL '3 months'""",
+                   WHERE product_id = $1 AND created_at >= NOW() - INTERVAL 3 MONTH""",
                 pid,
             )
 

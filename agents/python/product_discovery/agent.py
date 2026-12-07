@@ -2,7 +2,7 @@
 
 When ``settings.MCP_ENABLED`` is True the agent connects to the Product MCP
 server (``ecommerce_mcp_product.server``) via ``MCPStreamableHTTPTool`` instead
-of calling asyncpg directly. Both modes expose the same capabilities.
+of calling MySQL directly. Both modes expose the same capabilities.
 """
 
 from agent_framework._mcp import MCPStreamableHTTPTool
@@ -54,13 +54,13 @@ AGENT_TOOLS = [
 def create_product_discovery_agent() -> AgentLike:
     """Create the Product Discovery ChatAgent.
 
-    Uses the MCP server when ``MCP_ENABLED=true``, direct asyncpg tools otherwise.
+    Uses the MCP server when ``MCP_ENABLED=true``, direct MySQL tools otherwise.
     """
     global _mcp_product_http_client
     if settings.MCP_ENABLED:
         # MCP path: core product tools (including price history) come from
         # the MCP server. Semantic search and user-context tools still run
-        # locally since they depend on pgvector / ContextVars not exposed by
+        # locally since they depend on dense retrieval / ContextVars not exposed by
         # the MCP server — get_price_history is NOT one of these (the MCP
         # server already has its own version; registering both under the
         # same name raises "Duplicate tool name" at agent-construction time).

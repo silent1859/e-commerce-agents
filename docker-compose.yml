@@ -21,17 +21,19 @@ services:
   # ── Infrastructure ─────────────────────────────────────────
 
   db:
-    image: pgvector/pgvector:pg16
-    ports: ["5432:5432"]
+    image: mysql:8.4
+    command: ["--default-time-zone=+00:00"]
+    ports: ["3306:3306"]
     environment:
-      POSTGRES_DB: ecommerce_agents
-      POSTGRES_USER: ecommerce
-      POSTGRES_PASSWORD: ecommerce_secret
+      MYSQL_DATABASE: ecommerce_agents
+      MYSQL_ROOT_PASSWORD: ecommerce_local_root
+      MYSQL_USER: ecommerce
+      MYSQL_PASSWORD: ecommerce_secret
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mysqldata:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ecommerce -d ecommerce_agents"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -80,7 +82,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       OAUTH_SEED_KEY: ${OAUTH_SEED_KEY:-dev-oauth-seed-change-me}
     restart: "no"
     profiles: ["seed"]
@@ -104,7 +106,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       AUTH_SERVER_ISSUER: http://auth-server:8090
       AUTH_RSA_KEY_SIZE: ${AUTH_RSA_KEY_SIZE:-2048}
       AUTH_SIGNING_KEY_ENCRYPTION_KEY: ${AUTH_SIGNING_KEY_ENCRYPTION_KEY:-}
@@ -130,7 +132,7 @@ services:
       redis: { condition: service_healthy }
 
     environment: &agent-env
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       REDIS_URL: redis://redis:6379
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -138,6 +140,8 @@ services:
       AGENT_FRAMEWORK: ${AGENT_FRAMEWORK:-langgraph}
       LANGGRAPH_RECURSION_LIMIT: ${LANGGRAPH_RECURSION_LIMIT:-40}
       LANGGRAPH_CHECKPOINT_SCHEMA: ${LANGGRAPH_CHECKPOINT_SCHEMA:-langgraph}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_KEY: ${AZURE_OPENAI_KEY:-}
@@ -169,8 +173,8 @@ services:
       # compose set these from day one; the Python compose was missing them
       # so toggling RETURN_HITL_THRESHOLD / etc. required editing the
       # running container. (Audit fix #6.)
-      MAF_SESSION_BACKEND: ${MAF_SESSION_BACKEND:-postgres}
-      MAF_CHECKPOINT_BACKEND: ${MAF_CHECKPOINT_BACKEND:-postgres}
+      MAF_SESSION_BACKEND: ${MAF_SESSION_BACKEND:-mysql}
+      MAF_CHECKPOINT_BACKEND: ${MAF_CHECKPOINT_BACKEND:-mysql}
       ORCHESTRATION_MODE: ${ORCHESTRATION_MODE:-tool}
       RETURN_HITL_THRESHOLD: ${RETURN_HITL_THRESHOLD:-500}
       HANDOFF_AUTONOMOUS_MODE: ${HANDOFF_AUTONOMOUS_MODE:-true}
@@ -291,7 +295,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       # OAuth 2.1 resource-server mode (optional — off by default).
       MCP_AUTH_ENABLED: ${MCP_AUTH_ENABLED:-false}
       AUTH_SERVER_ISSUER: http://auth-server:8090
@@ -327,7 +331,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgresql://ecommerce:ecommerce_secret@db:5432/ecommerce_agents
+      DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       # OAuth 2.1 resource-server mode (optional — off by default).
       MCP_AUTH_ENABLED: ${MCP_AUTH_ENABLED:-false}
       AUTH_SERVER_ISSUER: http://auth-server:8090
@@ -362,4 +366,4 @@ services:
     profiles: ["frontend"]
 
 volumes:
-  pgdata:
+  mysqldata:

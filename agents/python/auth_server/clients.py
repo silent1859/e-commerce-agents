@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-import asyncpg
+import ecommerce_db
 import bcrypt
 from authlib.oauth2.rfc6749 import ClientMixin
 from authlib.oauth2.rfc6749.util import list_to_scope, scope_to_list
@@ -77,7 +77,7 @@ class ClientStore:
     def __init__(self) -> None:
         self._clients: dict[str, Client] = {}
 
-    async def load(self, pool: asyncpg.Pool) -> None:
+    async def load(self, pool: ecommerce_db.Pool) -> None:
         rows = await pool.fetch(
             """SELECT client_id, client_secret_hash, allowed_grant_types,
                       allowed_scopes, allowed_audiences, token_endpoint_auth_method

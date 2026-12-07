@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from typing import Annotated
 
 from agent_framework import tool
+from ecommerce_db.search import search_terms, text_score
+from openai import APIError
 from pydantic import Field
 
 from shared.agent_factory import create_embedding_client, get_embedding_model
+from shared.config import settings
 from shared.db import get_pool
-from shared.search import RRF_K, or_joined_tsquery
+from shared.factory import get_embedding_profile
+from shared.product_embeddings import SOURCE_HASH
+from shared.search import RRF_K
 from shared.tool_inputs import clamp_limit
 
 SORT_CLAUSES = {
@@ -20,6 +27,36 @@ SORT_CLAUSES = {
     "newest": "p.created_at DESC",
 }
 RATING_SORT = "p.rating DESC, p.review_count DESC"
+logger = logging.getLogger(__name__)
+
+# LIMIT keeps the query JSON materialized once. Expand only the stored
+# vector and look up the corresponding query component by array position.
+CURRENT_EMBEDDING = f"(pe.source_hash IS NULL OR pe.source_hash = {SOURCE_HASH})"
+VECTOR_SCORES_CTE = f"""
+    query_embedding AS (SELECT CAST($1 AS JSON) AS embedding LIMIT 1),
+    vector_components AS (
+        SELECT pe.id AS embedding_id, pe.product_id, d.component AS x,
+               CAST(NULLIF(
+                   JSON_UNQUOTE(JSON_EXTRACT(q.embedding, CONCAT('$[', d.n - 1, ']'))), 'null'
+               ) AS DOUBLE) AS y
+        FROM product_embeddings pe
+        JOIN products p ON p.id = pe.product_id AND p.is_active = TRUE
+        CROSS JOIN query_embedding q
+        JOIN JSON_TABLE(pe.embedding, '$[*]' COLUMNS (n FOR ORDINALITY, component DOUBLE PATH '$')) AS d
+        WHERE pe.embedding_model = $2 AND JSON_LENGTH(pe.embedding) = JSON_LENGTH(q.embedding)
+          AND {CURRENT_EMBEDDING}
+    ),
+    embedding_scores AS (
+        SELECT product_id, SUM(x * y) / NULLIF(SQRT(SUM(x * x) * SUM(y * y)), 0) AS similarity
+        FROM vector_components
+        GROUP BY embedding_id, product_id
+    ),
+    vector_scores AS (
+        SELECT product_id, MAX(similarity) AS similarity
+        FROM embedding_scores
+        GROUP BY product_id
+    )
+"""
 
 
 @tool(name="search_products", description="Search the product catalog using natural language. Supports filtering by category, price range, and rating.")
@@ -38,15 +75,11 @@ async def search_products(
     args: list = []
     idx = 1
 
-    # Postgres full-text search over the weighted search_vector column.
-    tsquery: str | None = None
-    if query and query.strip():
-        tsquery = or_joined_tsquery(f"${idx}")
-        # A stopword- or punctuation-only query ("the", "???") reduces to an
-        # empty tsquery, which matches no rows. Treat that as "no text query"
-        # and let the remaining filters stand on their own.
-        conditions.append(f"({tsquery} = ''::tsquery OR p.search_vector @@ {tsquery})")
-        args.append(query)
+    relevance = None
+    if terms := search_terms(query):
+        relevance = text_score(f"${idx}")
+        conditions.append(f"{relevance} > 0")
+        args.append(terms)
         idx += 1
 
     if category:
@@ -74,8 +107,8 @@ async def search_products(
     # match with good reviews outranked an exact one), else by rating.
     if sort_by in SORT_CLAUSES:
         order = SORT_CLAUSES[sort_by]
-    elif tsquery:
-        order = f"ts_rank(p.search_vector, {tsquery}) DESC, {RATING_SORT}"
+    elif relevance:
+        order = f"{relevance} DESC, {RATING_SORT}"
     else:
         order = RATING_SORT
 
@@ -170,90 +203,62 @@ async def compare_products(
     return results
 
 
-@tool(name="semantic_search", description="Search products using semantic similarity via pgvector embeddings. Best for vague or descriptive queries like 'something cozy for winter' or 'gift for a tech enthusiast'.")
+@tool(name="semantic_search", description="Search products using semantic similarity via dense embeddings. Best for vague or descriptive queries like 'something cozy for winter' or 'gift for a tech enthusiast'.")
 async def semantic_search(
     query: Annotated[str, Field(description="Descriptive search query in natural language")],
     limit: Annotated[int, Field(description="Max results")] = 5,
 ) -> list[dict]:
     pool = get_pool()
+    safe_limit = clamp_limit(limit, default=5, maximum=50)
+    candidates = max(safe_limit * 4, 20)
+    model = get_embedding_model()
+    profile = get_embedding_profile()
+    embedding = None
+    if await pool.fetchval("SELECT 1 FROM product_embeddings WHERE embedding_model = $1 LIMIT 1", profile):
+        try:
+            async with asyncio.timeout(10 if settings.EMBEDDING_BASE_URL else None):
+                client = create_embedding_client()
+                response = await client.embeddings.create(model=model, input=[query])
+                if response.data:
+                    embedding = response.data[0].embedding
+        except (APIError, TimeoutError) as error:
+            logger.warning("Query embeddings unavailable (%s); using full-text search", type(error).__name__)
 
-    # Generate embedding via OpenAI / Azure OpenAI
-    client = create_embedding_client()
-    response = await client.embeddings.create(model=get_embedding_model(), input=[query])
-    embedding = response.data[0].embedding
-
-    # Pull a wider candidate set from each arm than we return — fusion only has
-    # something to work with if a document can appear in one list but not the other.
-    candidates = max(limit * 4, 20)
-
-    # Hybrid retrieval: rank by vector cosine and by full-text relevance
-    # independently, then fuse with Reciprocal Rank Fusion. RRF sums 1/(k+rank)
-    # across arms, so a product both arms like outranks one that tops a single
-    # arm, and neither arm's raw scores need to be on a comparable scale.
+    relevance = text_score("$3")
     sql = f"""
-        WITH vec AS (
-            SELECT pe.product_id,
-                   1 - (pe.embedding <=> $1::vector) AS similarity,
-                   ROW_NUMBER() OVER (ORDER BY pe.embedding <=> $1::vector) AS rank
-            FROM product_embeddings pe
-            JOIN products p ON pe.product_id = p.id
-            WHERE p.is_active = TRUE
-            LIMIT $3
+        WITH {VECTOR_SCORES_CTE},
+        vec AS (
+            SELECT product_id, similarity,
+                   ROW_NUMBER() OVER (ORDER BY similarity DESC, product_id) AS position
+            FROM vector_scores WHERE similarity IS NOT NULL
+            ORDER BY similarity DESC, product_id LIMIT $4
         ),
         fts AS (
             SELECT p.id AS product_id,
-                   ROW_NUMBER() OVER (ORDER BY ts_rank(p.search_vector, {or_joined_tsquery("$2")}) DESC) AS rank
+                   ROW_NUMBER() OVER (ORDER BY {relevance} DESC, p.id) AS position
             FROM products p
-            WHERE p.is_active = TRUE
-              AND {or_joined_tsquery("$2")} <> ''::tsquery
-              AND p.search_vector @@ {or_joined_tsquery("$2")}
-            LIMIT $3
+            WHERE p.is_active = TRUE AND {relevance} > 0
+            ORDER BY {relevance} DESC, p.id LIMIT $4
+        ),
+        scores AS (
+            SELECT product_id, similarity, 1.0 / ({RRF_K} + position) AS score FROM vec
+            UNION ALL
+            SELECT product_id, NULL, 1.0 / ({RRF_K} + position) AS score FROM fts
         ),
         fused AS (
-            SELECT COALESCE(v.product_id, f.product_id) AS product_id,
-                   v.similarity,
-                   COALESCE(1.0 / ({RRF_K} + v.rank), 0) + COALESCE(1.0 / ({RRF_K} + f.rank), 0) AS score
-            FROM vec v
-            FULL OUTER JOIN fts f ON v.product_id = f.product_id
+            SELECT product_id, MAX(similarity) AS similarity, SUM(score) AS score
+            FROM scores GROUP BY product_id
         )
         SELECT p.id, p.name, p.description, p.category, p.brand, p.price, p.rating, p.image_url,
                fu.similarity, fu.score
         FROM fused fu
         JOIN products p ON p.id = fu.product_id
-        ORDER BY fu.score DESC, p.rating DESC
-        LIMIT $4
+        ORDER BY fu.score DESC, p.rating DESC, p.id
+        LIMIT $5
     """
 
     async with pool.acquire() as conn:
-        # Raise ivfflat's probe count for this query (#52).
-        #
-        # `idx_product_embedding` is created by init.sql on an EMPTY table, so
-        # ivfflat has no data to derive centroids from and every vector lands
-        # in a degenerate partition. At the default `probes = 1` a query probes
-        # one list and returns whatever is in it — or nothing at all. Measured
-        # on a seeded database: "wireless noise cancelling headphones" returned
-        # "Patagonia Better Sweater" at similarity 0.000 through the index, and
-        # "Sony WH-1000XM5" at 0.420 with an exact scan. Same data, same query.
-        #
-        # generate_embeddings.py now REINDEXes after writing, which fixes the
-        # normal path, but any other insert (a test, one new product) leaves
-        # the index stale again. Probing every list makes correctness
-        # independent of whether someone remembered to reindex. It costs
-        # nothing at this catalogue size — with `lists = 10` this is an exact
-        # search over 50 rows — and degrades to an ordinary recall/latency
-        # trade-off if the catalogue ever grows enough for the index to earn
-        # its keep.
-        #
-        # This matters more under RRF than it did before: the vector arm now
-        # contributes a *rank*, so a degenerate probe doesn't just return a
-        # weak row, it feeds a wrong ordering into the fusion.
-        #
-        # SET LOCAL only applies inside a transaction; outside one it is a
-        # no-op that warns rather than errors, which is its own quiet trap.
-        async with conn.transaction():
-            await conn.execute("SET LOCAL ivfflat.probes = 10")
-            rows = await conn.fetch(sql, json.dumps(embedding), query, candidates, limit)
-
+        rows = await conn.fetch(sql, embedding, profile, search_terms(query), candidates, safe_limit)
         return [
             {
                 "id": str(r["id"]),
@@ -280,30 +285,25 @@ async def find_similar_products(
 ) -> list[dict]:
     pool = get_pool()
     async with pool.acquire() as conn:
-        # Get the reference product's embedding
-        ref = await conn.fetchrow(
-            "SELECT embedding FROM product_embeddings WHERE product_id = $1", product_id,
+        profile = get_embedding_profile()
+        ref = await conn.fetchval(
+            f"""SELECT pe.embedding FROM product_embeddings pe JOIN products p ON p.id = pe.product_id
+                WHERE pe.product_id = $1 AND pe.embedding_model = $2 AND {CURRENT_EMBEDDING}
+                ORDER BY pe.created_at DESC LIMIT 1""",
+            product_id, profile,
         )
         if not ref:
             return [{"error": f"No embedding found for product {product_id}"}]
 
-        # Same stale-ivfflat exposure as semantic_search — see the long note
-        # there. This query hits the same index, so it needs the same probe
-        # count or it returns unrelated products (or none) just as readily.
-        async with conn.transaction():
-            await conn.execute("SET LOCAL ivfflat.probes = 10")
-            rows = await conn.fetch(
-                """SELECT p.id, p.name, p.category, p.brand, p.price, p.rating,
-                          1 - (pe.embedding <=> $1) as similarity
-                   FROM product_embeddings pe
-                   JOIN products p ON pe.product_id = p.id
-                   WHERE pe.product_id != $2 AND p.is_active = TRUE
-                   ORDER BY pe.embedding <=> $1
-                   LIMIT $3""",
-                ref["embedding"],
-                product_id,
-                limit,
-            )
+        rows = await conn.fetch(
+            f"""WITH {VECTOR_SCORES_CTE}
+               SELECT p.id, p.name, p.category, p.brand, p.price, p.rating, s.similarity
+               FROM vector_scores s JOIN products p ON p.id = s.product_id
+               WHERE p.id <> $3 AND s.similarity IS NOT NULL
+               ORDER BY s.similarity DESC, p.id
+               LIMIT $4""",
+            ref, profile, product_id, clamp_limit(limit, default=5, maximum=50),
+        )
         return [
             {
                 "id": str(r["id"]),
@@ -326,7 +326,7 @@ async def get_trending_products(
 ) -> list[dict]:
     pool = get_pool()
     safe_limit = clamp_limit(limit, default=10, maximum=50)
-    conditions = ["o.created_at >= NOW() - ($1 || ' days')::interval"]
+    conditions = ["o.created_at >= NOW() - INTERVAL $1 DAY"]
     args: list = [str(days)]
     idx = 2
 

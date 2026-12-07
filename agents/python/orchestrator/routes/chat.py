@@ -54,7 +54,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
-from shared.agent_observability import get_steps, reset_steps
+from shared.agent_observability import reset_steps
 from shared.context import current_session_id
 from shared.db import get_pool
 from shared.grounding.ledger import reset_grounding_ledger
@@ -166,7 +166,7 @@ async def _persist_assistant_turn(
         metadata = {"steps": steps[:50], "agents_involved": agents_involved}
         await pool.execute(
             """INSERT INTO messages (conversation_id, role, content, agent_name, agents_involved, metadata)
-               VALUES ($1, 'assistant', $2, 'orchestrator', $3, $4::jsonb)""",
+               VALUES ($1, 'assistant', $2, 'orchestrator', $3, $4)""",
             conversation_id,
             response_text,
             agents_involved,
@@ -240,7 +240,7 @@ async def _link_run_artifacts(pool: Any, usage_log_id: Any, user_email: str, run
         await pool.execute(
             """INSERT INTO hitl_requests
                    (workflow_run_id, request_id, checkpoint_id, user_email, kind, payload, status)
-               VALUES ($1, $2, $3, $4, 'return_approval', $5::jsonb, 'pending')""",
+               VALUES ($1, $2, $3, $4, 'return_approval', $5, 'pending')""",
             usage_log_id,
             run_payload["request_id"],
             checkpoint_id,
@@ -282,10 +282,10 @@ async def chat(
                 raise HTTPException(status_code=404, detail="Conversation not found")
         else:
             title = body.message[:100] if len(body.message) > 100 else body.message
-            row = await pool.fetchrow(
-                """INSERT INTO conversations (user_id, title)
-                   VALUES ($1, $2)
-                   RETURNING id""",
+            row = await pool.insert_and_fetch(
+                """INSERT INTO conversations (id, user_id, title)
+                   VALUES ($1, $2, $3)""",
+                "SELECT id FROM conversations WHERE id = $1",
                 user_id,
                 title,
             )
@@ -430,10 +430,10 @@ async def chat_stream(
                 raise HTTPException(status_code=404, detail="Conversation not found")
         else:
             title = body.message[:100] if len(body.message) > 100 else body.message
-            row = await pool.fetchrow(
-                """INSERT INTO conversations (user_id, title)
-                   VALUES ($1, $2)
-                   RETURNING id""",
+            row = await pool.insert_and_fetch(
+                """INSERT INTO conversations (id, user_id, title)
+                   VALUES ($1, $2, $3)""",
+                "SELECT id FROM conversations WHERE id = $1",
                 user_id,
                 title,
             )
@@ -506,6 +506,7 @@ async def chat_stream(
         # linkage needs more than agents_involved) — stays empty for "tool"
         # mode, which has no OrchestrationEvent stream to read one from.
         run_payload_box: dict[str, Any] = {}
+        steps: list[dict[str, Any]] = []
 
         if mode.name == "tool":
             from orchestrator.agent import create_orchestrator_agent
@@ -513,9 +514,11 @@ async def chat_stream(
 
             agent = create_orchestrator_agent()
             run_metadata: dict[str, Any] = {}
+            # Bind the list before spawning the agent task so its copied
+            # context points to the same list the stream will persist.
+            steps = reset_steps()
 
             async def _run_mode_task() -> None:
-                reset_steps()
                 reset_grounding_ledger()
                 with agent_run_span("orchestrator"):
                     try:
@@ -691,6 +694,10 @@ async def chat_stream(
                     await agent_task
                 except _asyncio.CancelledError:
                     pass
+                if mode.name == "tool":
+                    for step in steps:
+                        step.setdefault("agent", "orchestrator")
+                    agents_involved[:] = list(dict.fromkeys(["orchestrator", *[step["agent"] for step in steps]]))
         except _asyncio.CancelledError:
             # Starlette's own ASGI-level disconnect handling cancels this
             # generator's task directly — a race against the
@@ -701,16 +708,13 @@ async def chat_stream(
             # (immune to this same cancellation) rather than silently
             # dropping it — see #10.
             if not is_anon:
-                cancelled_steps = get_steps() if mode.name == "tool" else []
-                for s in cancelled_steps:
-                    s.setdefault("agent", "orchestrator")
                 _spawn_persist_task(
                     _persist_assistant_turn(
                         pool=pool,
                         conversation_id=conversation_id,
                         response_text="".join(full_response),
                         agents_involved=list(agents_involved),
-                        steps=cancelled_steps,
+                        steps=steps,
                         user_id=user_id,
                         user_email=user_email,
                         body_message=body.message,
@@ -725,11 +729,7 @@ async def chat_stream(
         response_text = "".join(full_response)
 
         if mode.name == "tool":
-            # Drain captured tool steps → timeline frames + agents_involved.
-            steps = get_steps()
-            for s in steps:
-                s.setdefault("agent", "orchestrator")
-            agents_involved[:] = list(dict.fromkeys(["orchestrator", *[s.get("agent", "orchestrator") for s in steps]]))
+            # Drain captured tool steps that have not already been streamed.
             for s in steps:
                 # A specialist step already went out live from
                 # orchestrator/agent.py as the tool returned. Re-sending it
@@ -744,7 +744,6 @@ async def chat_stream(
             # Non-"tool" modes already emitted their own "step"/"node"/
             # "handoff" frames inline as they occurred; agents_involved was
             # set from the mode's run_completed event.
-            steps = []
             stream_usage = {}
 
         yield f"event: metadata\ndata: {json.dumps({'conversation_id': conversation_id, 'agents_involved': agents_involved})}\n\n"

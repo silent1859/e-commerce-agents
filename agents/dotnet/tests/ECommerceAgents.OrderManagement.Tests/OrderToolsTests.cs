@@ -10,25 +10,25 @@ using Xunit;
 
 namespace ECommerceAgents.OrderManagement.Tests;
 
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
 /// <summary>
-/// Per-tool tests against a real Postgres testcontainer (matches the
+/// Per-tool tests against a real MySql testcontainer (matches the
 /// Python pattern: never mock the DB — we want schema bugs to surface
 /// here, not in production). Each test seeds its own user + order set
 /// and tears down after.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class OrderToolsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private OrderTools _tools = null!;
     private const string Email = "tester@example.com";
     private Guid _userId;
 
-    public OrderToolsTests(PostgresFixture pg)
+    public OrderToolsTests(MySqlFixture pg)
     {
         _pg = pg;
         // Set the AsyncLocal in the constructor so it lives in the same
@@ -58,7 +58,7 @@ public sealed class OrderToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE order_status_history, order_items, orders, products, users, tool_approval_requests RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE users; TRUNCATE TABLE tool_approval_requests; SET FOREIGN_KEY_CHECKS=1"
         );
         RequestContext.CurrentUserEmail = "";
         RequestContext.CurrentUserRole = "";
@@ -154,7 +154,7 @@ public sealed class OrderToolsTests : IAsyncLifetime
         {
             await conn.ExecuteAsync(
                 @"INSERT INTO order_status_history (order_id, status, notes, location, timestamp)
-                  VALUES (@id, 'shipped', 'Out for delivery', 'SFO', NOW() - INTERVAL '1 hour'),
+                  VALUES (@id, 'shipped', 'Out for delivery', 'SFO', NOW() - INTERVAL 1 HOUR),
                          (@id, 'delivered', 'Signed by customer', 'SF', NOW())",
                 new { id = orderId }
             );
@@ -264,7 +264,7 @@ public sealed class OrderToolsTests : IAsyncLifetime
 
         await using var conn = await _pool.OpenAsync();
         var json = await conn.ExecuteScalarAsync<string>(
-            "SELECT shipping_address::text FROM orders WHERE id = @id",
+            "SELECT shipping_address FROM orders WHERE id = @id",
             new { id = orderId }
         );
         json.Should().Contain("Baker St").And.Contain("London");
@@ -303,32 +303,25 @@ public sealed class OrderToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE order_status_history, order_items, orders, products, users, tool_approval_requests RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE users; TRUNCATE TABLE tool_approval_requests; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES (@email, 'x', 'Tester', 'customer')
-              RETURNING id",
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, @email, 'x', 'Tester', 'customer')",
             new { email = Email }
         );
 
-        var prodId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Sample', 'Sample', 'Electronics', 'X', 19.99)
-              RETURNING id"
-        );
+        var prodId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Sample', 'Sample', 'Electronics', 'X', 19.99)", new { });
 
         // Two orders for our user — one 'placed', one 'delivered'.
         const string addr = "{\"street\":\"100 Test\",\"city\":\"SF\",\"state\":\"CA\",\"zip\":\"94105\",\"country\":\"US\"}";
-        var placedId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@uid, 'placed', 19.99, @addr::jsonb) RETURNING id",
+        var placedId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @uid, 'placed', 19.99, @addr)",
             new { uid = _userId, addr }
         );
-        var deliveredId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@uid, 'delivered', 39.98, @addr::jsonb) RETURNING id",
+        var deliveredId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @uid, 'delivered', 39.98, @addr)",
             new { uid = _userId, addr }
         );
 
@@ -343,15 +336,11 @@ public sealed class OrderToolsTests : IAsyncLifetime
     private async Task<(Guid orderId, Guid userId)> SeedOtherUserOrderAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        var otherId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES ('other@example.com', 'x', 'Other', 'customer')
-              RETURNING id"
-        );
+        var otherId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, 'other@example.com', 'x', 'Other', 'customer')", new { });
         const string addr = "{\"street\":\"1 Other\",\"city\":\"NYC\",\"state\":\"NY\",\"zip\":\"10001\",\"country\":\"US\"}";
-        var orderId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@uid, 'placed', 9.99, @addr::jsonb) RETURNING id",
+        var orderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @uid, 'placed', 9.99, @addr)",
             new { uid = otherId, addr }
         );
         return (orderId, otherId);

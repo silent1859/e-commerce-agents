@@ -1,4 +1,4 @@
-"""Complete LangGraph checkpoints in PostgreSQL using the application's asyncpg pool.
+"""Complete LangGraph checkpoints in MySQL using the application's async MySQL pool.
 
 Checkpoint blobs preserve LangGraph's own serializer and channel versions. Pending
 task writes, including interrupts/resume values, are durable alongside snapshots.
@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any, cast
 from uuid import uuid4
 
-import asyncpg
+import ecommerce_db
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,
@@ -28,16 +28,17 @@ from langgraph.checkpoint.base import (
 )
 
 
-class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
-    """Async-only saver; isolated schema avoids the MAF/UI metadata tables."""
+class MySqlCheckpointSaver(BaseCheckpointSaver[str]):
+    """Async-only saver; isolated table prefix avoids the MAF/UI metadata tables."""
 
-    def __init__(self, pool: asyncpg.Pool, *, schema: str = "langgraph") -> None:
+    def __init__(self, pool: ecommerce_db.Pool, *, schema: str = "langgraph") -> None:
         super().__init__()
-        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
+        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,47}", schema):
             raise ValueError("Invalid LangGraph checkpoint schema")
         self.pool = pool
         self.schema = schema
-        self.tables = f'"{schema}"'
+        self.checkpoints = f"`{schema}_checkpoints`"
+        self.writes = f"`{schema}_writes`"
         self._ready = False
         self._setup_lock = asyncio.Lock()
 
@@ -45,29 +46,36 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
         async with self._setup_lock:
             if self._ready:
                 return
-            async with self.pool.acquire() as conn, conn.transaction():
-                await conn.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"langgraph-schema:{self.schema}"
-                )
-                await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {self.tables}")
+            async with self.pool.acquire() as conn:
                 await conn.execute(f"""
-                    CREATE TABLE IF NOT EXISTS {self.tables}.checkpoints (
-                        thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL DEFAULT '',
-                        checkpoint_id TEXT NOT NULL, parent_checkpoint_id TEXT,
-                        type TEXT NOT NULL, checkpoint BYTEA NOT NULL, metadata JSONB NOT NULL,
+                    CREATE TABLE IF NOT EXISTS {self.checkpoints} (
+                        thread_id VARCHAR(255) NOT NULL,
+                        checkpoint_ns VARCHAR(384) NOT NULL DEFAULT '',
+                        checkpoint_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        parent_checkpoint_id VARCHAR(64),
+                        type VARCHAR(32) NOT NULL,
+                        checkpoint LONGBLOB NOT NULL,
+                        metadata JSON NOT NULL,
                         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
-                    );
-                    CREATE TABLE IF NOT EXISTS {self.tables}.writes (
-                        thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL DEFAULT '',
-                        checkpoint_id TEXT NOT NULL, task_id TEXT NOT NULL,
-                        task_path TEXT NOT NULL DEFAULT '', idx INTEGER NOT NULL,
-                        channel TEXT NOT NULL, type TEXT NOT NULL, value BYTEA NOT NULL,
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+                """)
+                await conn.execute(f"""
+                    CREATE TABLE IF NOT EXISTS {self.writes} (
+                        thread_id VARCHAR(255) NOT NULL,
+                        checkpoint_ns VARCHAR(384) NOT NULL DEFAULT '',
+                        checkpoint_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        task_path TEXT NOT NULL,
+                        idx INTEGER NOT NULL,
+                        channel TEXT NOT NULL,
+                        type VARCHAR(32) NOT NULL,
+                        value LONGBLOB NOT NULL,
                         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
-                    );
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
                 """)
             self._ready = True
 
-    async def _tuple(self, conn: asyncpg.Connection, row: asyncpg.Record) -> CheckpointTuple:
+    async def _tuple(self, conn: ecommerce_db.Connection, row: ecommerce_db.Record) -> CheckpointTuple:
         config: RunnableConfig = {
             "configurable": {
                 "thread_id": row["thread_id"],
@@ -76,7 +84,7 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
             }
         }
         writes = await conn.fetch(
-            f"SELECT task_id, channel, type, value FROM {self.tables}.writes "
+            f"SELECT task_id, channel, type, value FROM {self.writes} "
             "WHERE thread_id=$1 AND checkpoint_ns=$2 AND checkpoint_id=$3 ORDER BY task_path, task_id, idx",
             row["thread_id"],
             row["checkpoint_ns"],
@@ -103,8 +111,8 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
         values = config["configurable"]
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                f"SELECT * FROM {self.tables}.checkpoints WHERE thread_id=$1 AND checkpoint_ns=$2 "
-                "AND ($3::text IS NULL OR checkpoint_id=$3) ORDER BY checkpoint_id DESC LIMIT 1",
+                f"SELECT * FROM {self.checkpoints} WHERE thread_id=$1 AND checkpoint_ns=$2 "
+                "AND ($3 IS NULL OR checkpoint_id=$3) ORDER BY checkpoint_id DESC LIMIT 1",
                 str(values["thread_id"]),
                 values.get("checkpoint_ns", ""),
                 get_checkpoint_id(config),
@@ -131,11 +139,11 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
                 conditions.append(f"checkpoint_id=${len(args)}")
         if filter:
             args.append(json.dumps(filter))
-            conditions.append(f"metadata @> ${len(args)}::jsonb")
+            conditions.append(f"JSON_CONTAINS(metadata, ${len(args)})")
         if before:
             args.append(get_checkpoint_id(before))
             conditions.append(f"checkpoint_id < ${len(args)}")
-        query = f"SELECT * FROM {self.tables}.checkpoints"
+        query = f"SELECT * FROM {self.checkpoints}"
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
         query += " ORDER BY checkpoint_id DESC"
@@ -163,11 +171,11 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
         values = config["configurable"]
         kind, payload = self.serde.dumps_typed(checkpoint)
         await self.pool.execute(
-            f"INSERT INTO {self.tables}.checkpoints "
+            f"INSERT INTO {self.checkpoints} "
             "(thread_id,checkpoint_ns,checkpoint_id,parent_checkpoint_id,type,checkpoint,metadata) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT (thread_id,checkpoint_ns,checkpoint_id) "
-            "DO UPDATE SET parent_checkpoint_id=EXCLUDED.parent_checkpoint_id, type=EXCLUDED.type, "
-            "checkpoint=EXCLUDED.checkpoint, metadata=EXCLUDED.metadata",
+            "VALUES ($1,$2,$3,$4,$5,$6,$7) "
+            "ON DUPLICATE KEY UPDATE parent_checkpoint_id=VALUES(parent_checkpoint_id), type=VALUES(type), "
+            "checkpoint=VALUES(checkpoint), metadata=VALUES(metadata)",
             str(values["thread_id"]),
             values.get("checkpoint_ns", ""),
             checkpoint["id"],
@@ -196,10 +204,10 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
             return
         values = config["configurable"]
         conflict = (
-            "DO UPDATE SET channel=EXCLUDED.channel, type=EXCLUDED.type, value=EXCLUDED.value, "
-            "task_path=EXCLUDED.task_path"
+            "ON DUPLICATE KEY UPDATE channel=VALUES(channel), type=VALUES(type), value=VALUES(value), "
+            "task_path=VALUES(task_path)"
             if all(channel in WRITES_IDX_MAP for channel, _ in writes)
-            else "DO NOTHING"
+            else "ON DUPLICATE KEY UPDATE idx=idx"
         )
         records = [
             (
@@ -215,18 +223,17 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
             for index, (channel, value) in enumerate(writes)
         ]
         await self.pool.executemany(
-            f"INSERT INTO {self.tables}.writes "
+            f"INSERT INTO {self.writes} "
             "(thread_id,checkpoint_ns,checkpoint_id,task_id,task_path,idx,channel,type,value) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) "
-            "ON CONFLICT (thread_id,checkpoint_ns,checkpoint_id,task_id,idx) " + conflict,
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) " + conflict,
             records,
         )
 
     async def adelete_thread(self, thread_id: str) -> None:
         await self.setup()
         async with self.pool.acquire() as conn, conn.transaction():
-            await conn.execute(f"DELETE FROM {self.tables}.writes WHERE thread_id=$1", str(thread_id))
-            await conn.execute(f"DELETE FROM {self.tables}.checkpoints WHERE thread_id=$1", str(thread_id))
+            await conn.execute(f"DELETE FROM {self.writes} WHERE thread_id=$1", str(thread_id))
+            await conn.execute(f"DELETE FROM {self.checkpoints} WHERE thread_id=$1", str(thread_id))
 
     def get_next_version(self, current: str | int | float | None, channel: None) -> str:
         # Preserve compatibility with integer versions and legacy SQLite's
@@ -235,22 +242,22 @@ class AsyncpgCheckpointSaver(BaseCheckpointSaver[str]):
         return f"{counter + 1:032}.{uuid4().hex}"
 
 
-_savers: dict[tuple[asyncpg.Pool, str], AsyncpgCheckpointSaver] = {}
+_savers: dict[tuple[ecommerce_db.Pool, str], MySqlCheckpointSaver] = {}
 
 
-async def get_langgraph_saver() -> AsyncpgCheckpointSaver:
+async def get_langgraph_saver() -> MySqlCheckpointSaver:
     from shared.config import settings
     from shared.db import get_pool
 
     pool = get_pool()
     key = (pool, settings.LANGGRAPH_CHECKPOINT_SCHEMA)
     if key not in _savers:
-        _savers[key] = AsyncpgCheckpointSaver(pool, schema=key[1])
+        _savers[key] = MySqlCheckpointSaver(pool, schema=key[1])
     await _savers[key].setup()
     return _savers[key]
 
 
-def release_langgraph_savers(pool: asyncpg.Pool) -> None:
+def release_langgraph_savers(pool: ecommerce_db.Pool) -> None:
     for key in list(_savers):
         if key[0] is pool:
             del _savers[key]

@@ -38,7 +38,7 @@ public static class OutputSanitizer
                     ? Guardrails.Sanitize.NeutralizeText(s)
                     : s;
             case JsonElement json:
-                // JSON payloads must be walked, not skipped. products.specs is JSONB and
+                // JSON payloads must be walked, not skipped. products.specs is JSON and
                 // seller-editable, so leaving it opaque made it an unsanitized route for
                 // injection text to reach the model — one Python's neutralize_value closes,
                 // since it recurses through dicts and lists without exception. JsonElement

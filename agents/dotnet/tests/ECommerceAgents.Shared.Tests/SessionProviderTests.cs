@@ -96,22 +96,22 @@ public sealed class FileSessionHistoryProviderTests : IDisposable
     }
 }
 
-[Collection(nameof(LocalPostgresCollection))]
-public sealed class PostgresSessionHistoryProviderTests : IAsyncLifetime
+[Collection(nameof(LocalMySqlCollection))]
+public sealed class MySqlSessionHistoryProviderTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
-    private PostgresSessionHistoryProvider _provider = null!;
+    private MySqlSessionHistoryProvider _provider = null!;
     private Guid _userId;
     private Guid _conversationId;
 
-    public PostgresSessionHistoryProviderTests(PostgresFixture pg) => _pg = pg;
+    public MySqlSessionHistoryProviderTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
         var settings = new AgentSettings { DatabaseUrl = _pg.ConnectionString };
         _pool = new DatabasePool(settings);
-        _provider = new PostgresSessionHistoryProvider(_pool);
+        _provider = new MySqlSessionHistoryProvider(_pool);
         await SeedAsync();
     }
 
@@ -119,7 +119,7 @@ public sealed class PostgresSessionHistoryProviderTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE messages, conversations, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         await _pool.DisposeAsync();
     }
@@ -170,13 +170,13 @@ public sealed class PostgresSessionHistoryProviderTests : IAsyncLifetime
         Directory.Delete(filePath, recursive: true);
 
         var pgProvider = SessionProviderFactory.Build(
-            new AgentSettings { MafSessionBackend = "postgres" },
+            new AgentSettings { MafSessionBackend = "mysql" },
             _pool
         );
-        pgProvider.Should().BeOfType<PostgresSessionHistoryProvider>();
+        pgProvider.Should().BeOfType<MySqlSessionHistoryProvider>();
 
         Action missingPool = () => SessionProviderFactory.Build(
-            new AgentSettings { MafSessionBackend = "postgres" }
+            new AgentSettings { MafSessionBackend = "mysql" }
         );
         missingPool.Should().Throw<InvalidOperationException>();
     }
@@ -185,17 +185,13 @@ public sealed class PostgresSessionHistoryProviderTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE messages, conversations, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES ('session@example.com', 'x', 'Tester', 'customer')
-              RETURNING id"
-        );
-        _conversationId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO conversations (user_id, title)
-              VALUES (@uid, 'Test') RETURNING id",
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, 'session@example.com', 'x', 'Tester', 'customer')", new { });
+        _conversationId = await conn.InsertAsync(@"INSERT INTO conversations (id, user_id, title)
+              VALUES (@insertId, @uid, 'Test')",
             new { uid = _userId }
         );
     }

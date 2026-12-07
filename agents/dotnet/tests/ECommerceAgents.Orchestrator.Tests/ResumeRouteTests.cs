@@ -25,23 +25,22 @@ namespace ECommerceAgents.Orchestrator.Tests;
 /// <c>GET /api/runs/{id}/checkpoints</c> is served, deliberately, to avoid coupling
 /// itself to the mode registry. Nothing clicked Approve.
 /// </remarks>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class ResumeRouteTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string Owner = "owner@example.com";
     private const string Stranger = "stranger@example.com";
 
-    public ResumeRouteTests(PostgresFixture pg) => _pg = pg;
+    public ResumeRouteTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
         _pool = new DatabasePool(new AgentSettings { DatabaseUrl = _pg.ConnectionString });
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE hitl_requests, workflow_checkpoints, agent_execution_steps, usage_logs, users
-              RESTART IDENTITY CASCADE");
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE hitl_requests; TRUNCATE TABLE workflow_checkpoints; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1");
         foreach (var email in new[] { Owner, Stranger })
         {
             await conn.ExecuteAsync(
@@ -210,9 +209,8 @@ public sealed class ResumeRouteTests : IAsyncLifetime
         await using var conn = await _pool.OpenAsync();
         var userId = await conn.ExecuteScalarAsync<Guid>(
             "SELECT id FROM users WHERE email = @Owner", new { Owner });
-        var runId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO usage_logs (user_id, agent_name, input_summary, status)
-              VALUES (@userId, 'orchestrator', 'return', 'success') RETURNING id",
+        var runId = await conn.InsertAsync(@"INSERT INTO usage_logs (id, user_id, agent_name, input_summary, status)
+              VALUES (@insertId, @userId, 'orchestrator', 'return', 'success')",
             new { userId });
 
         Guid? checkpointId = null;
@@ -221,14 +219,14 @@ public sealed class ResumeRouteTests : IAsyncLifetime
             checkpointId = Guid.NewGuid();
             await conn.ExecuteAsync(
                 @"INSERT INTO workflow_checkpoints (checkpoint_id, workflow_name, payload, session_id, usage_log_id)
-                  VALUES (@checkpointId, 'return-replace', '{}'::jsonb, 'sess-1', @runId)",
+                  VALUES (@checkpointId, 'return-replace', '{}', 'sess-1', @runId)",
                 new { checkpointId, runId });
         }
 
         await conn.ExecuteAsync(
             @"INSERT INTO hitl_requests
                   (workflow_run_id, request_id, checkpoint_id, user_email, kind, payload, status)
-              VALUES (@runId, @requestId, @checkpointId, @Owner, @kind, @payload::jsonb, 'pending')",
+              VALUES (@runId, @requestId, @checkpointId, @Owner, @kind, @payload, 'pending')",
             new
             {
                 runId,

@@ -38,7 +38,7 @@ class FakeContext:
 
 
 class FakePool:
-    """asyncpg-style pool that returns canned rows for the three provider queries."""
+    """MySQL-style pool that returns canned rows for the three provider queries."""
 
     def __init__(
         self,

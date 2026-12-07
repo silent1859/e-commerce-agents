@@ -22,17 +22,17 @@ namespace ECommerceAgents.Orchestrator.Tests;
 /// own HITL gate tests) so this file is purely about the admin queue and the
 /// approved-action dispatch table.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class HitlRoutesTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string CustomerEmail = "hitl-customer@example.com";
     private const string AdminEmail = "hitl-admin@example.com";
     private Guid _customerId;
     private Guid _placedOrderId;
 
-    public HitlRoutesTests(PostgresFixture pg) => _pg = pg;
+    public HitlRoutesTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -47,18 +47,14 @@ public sealed class HitlRoutesTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       tool_approval_requests, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE tool_approval_requests; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
-        _customerId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO users (email, password_hash, name, role) VALUES (@e, 'x', 'Customer', 'customer') RETURNING id",
+        _customerId = await conn.InsertAsync("INSERT INTO users (id, email, password_hash, name, role) VALUES (@insertId, @e, 'x', 'Customer', 'customer')",
             new { e = CustomerEmail }
         );
         const string addr = "{\"street\":\"1 Test\",\"city\":\"SF\",\"state\":\"CA\",\"zip\":\"94105\",\"country\":\"US\"}";
-        _placedOrderId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@uid, 'placed', 199.99, @addr::jsonb) RETURNING id",
+        _placedOrderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @uid, 'placed', 199.99, @addr)",
             new { uid = _customerId, addr }
         );
     }
@@ -66,10 +62,8 @@ public sealed class HitlRoutesTests : IAsyncLifetime
     private async Task<Guid> SeedPendingRequestAsync(string toolName, object toolInput)
     {
         await using var conn = await _pool.OpenAsync();
-        return await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO tool_approval_requests (user_email, agent_name, tool_name, tool_input)
-              VALUES (@email, 'order-management', @tool, @input::jsonb)
-              RETURNING id",
+        return await conn.InsertAsync(@"INSERT INTO tool_approval_requests (id, user_email, agent_name, tool_name, tool_input)
+              VALUES (@insertId, @email, 'order-management', @tool, @input)",
             new { email = CustomerEmail, tool = toolName, input = JsonSerializer.Serialize(toolInput) }
         );
     }

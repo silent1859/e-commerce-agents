@@ -2,12 +2,12 @@
 
 authlib's OAuth2 core (``AuthorizationServer``, grant classes, client/token
 mixins) is entirely synchronous — there is no Starlette/FastAPI integration
-and no async support. This repo's database access (asyncpg) is entirely
-async. Rather than adding a second, synchronous Postgres driver just for
+and no async support. This repo's database access (MySQL) is entirely
+async. Rather than adding a second, synchronous MySQL driver just for
 this one service, the token endpoint runs authlib's synchronous call chain
 in a worker thread (via ``asyncio.to_thread``) and any of its callbacks
 that need the database submit a coroutine back onto the main event loop —
-the one that owns the asyncpg pool — via ``run_coroutine_threadsafe`` and
+the one that owns the MySQL pool — via ``run_coroutine_threadsafe`` and
 block only the worker thread while waiting.
 """
 

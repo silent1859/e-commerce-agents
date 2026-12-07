@@ -69,7 +69,7 @@ public static class ProductRoutes
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
-            conditions.Add("(p.name ILIKE @q OR p.description ILIKE @q)");
+            conditions.Add("(LOWER(p.name) LIKE LOWER(@q) OR LOWER(p.description) LIKE LOWER(@q))");
             parameters.Add("q", $"%{search}%");
         }
         parameters.Add("limit", clampedLimit);

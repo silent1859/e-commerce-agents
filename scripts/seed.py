@@ -16,6 +16,7 @@ Usage: uv run python -m scripts.seed
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import logging
@@ -25,7 +26,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-import asyncpg
+import ecommerce_db
 import bcrypt
 
 from shared.oauth.client_secrets import derive_client_secret
@@ -34,7 +35,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 DATABASE_URL = os.environ.get(
-    "DATABASE_URL", "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents"
+    "DATABASE_URL", "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents"
 )
 
 # Dev-only shared knob (AUTH_MODE=oauth): every service derives its own
@@ -291,19 +292,19 @@ ORDER_STATUSES_WEIGHTED = [
 # SEEDING FUNCTIONS
 # ============================================================
 
-async def seed_users(conn: asyncpg.Connection) -> dict[str, uuid.UUID]:
+async def seed_users(conn: ecommerce_db.Connection) -> dict[str, uuid.UUID]:
     """Insert users and return email -> id mapping."""
     user_ids = {}
     for email, password, name, role, tier, spend in USERS:
         pw_hash = hash_pw(password)
-        row = await conn.fetchrow(
+        await conn.execute(
             """INSERT INTO users (email, password_hash, name, role, loyalty_tier, total_spend)
                VALUES ($1, $2, $3, $4, $5, $6)
-               ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-               RETURNING id""",
+               ON DUPLICATE KEY UPDATE name = VALUES(name)
+               """,
             email, pw_hash, name, role, tier, Decimal(str(spend)),
         )
-        user_ids[email] = row["id"]
+        user_ids[email] = await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
     logger.info("Seeded %d users", len(user_ids))
     return user_ids
 
@@ -314,7 +315,7 @@ _PRODUCT_ID_NAMESPACE = uuid.UUID("6f2f7f0e-6b0b-4f0e-9f0e-6b0b4f0e9f0e")
 def product_id_for(name: str) -> uuid.UUID:
     """Deterministic product id, derived from its (unique) name.
 
-    ``gen_random_uuid()`` (the products table's PK default) assigns a fresh
+    ``UUID()`` (the products table's PK default) assigns a fresh
     random id on every seed run, including CI's — which always starts from
     an empty database. That silently breaks eval replay fixtures: a
     recorded response references the exact id the model saw *when recorded*
@@ -329,7 +330,7 @@ def product_id_for(name: str) -> uuid.UUID:
     return uuid.uuid5(_PRODUCT_ID_NAMESPACE, name)
 
 
-async def seed_products(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID]) -> list[dict]:
+async def seed_products(conn: ecommerce_db.Connection, user_ids: dict[str, uuid.UUID]) -> list[dict]:
     """Insert products and return list with ids. Assigns seller ownership."""
     seller1_id = user_ids["seller.demo@gmail.com"]
     seller2_id = user_ids["seller2.demo@gmail.com"]
@@ -339,29 +340,29 @@ async def seed_products(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID]
         # First 25 products -> seller.demo@gmail.com, remaining 25 -> seller2.demo@gmail.com
         seller_id = seller1_id if i < 25 else seller2_id
         product_id = product_id_for(p["name"])
-        row = await conn.fetchrow(
+        await conn.execute(
             """INSERT INTO products (id, name, description, category, brand, price, original_price, image_url, rating, review_count, specs, seller_id)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
-               ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
-               RETURNING id""",
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+               ON DUPLICATE KEY UPDATE name = VALUES(name)
+               """,
             product_id, p["name"], p["description"], p["category"], p["brand"],
             Decimal(str(p["price"])), Decimal(str(p.get("original_price", p["price"]))),
             p.get("image_url"),
             Decimal(str(p["rating"])), p["review_count"],
             json.dumps(p["specs"]), seller_id,
         )
-        if row:
-            products_with_ids.append({**p, "id": row["id"]})
+        products_with_ids.append({**p, "id": product_id})
     logger.info("Seeded %d products", len(products_with_ids))
     return products_with_ids
 
 
-async def seed_warehouses(conn: asyncpg.Connection) -> list[uuid.UUID]:
+async def seed_warehouses(conn: ecommerce_db.Connection) -> list[uuid.UUID]:
     """Insert warehouses and return ids."""
     ids = []
     for name, location, region in WAREHOUSES:
-        row = await conn.fetchrow(
-            "INSERT INTO warehouses (name, location, region) VALUES ($1, $2, $3) RETURNING id",
+        row = await conn.insert_and_fetch(
+            "INSERT INTO warehouses (id, name, location, region) VALUES ($1, $2, $3, $4)",
+            "SELECT id FROM warehouses WHERE id = $1",
             name, location, region,
         )
         ids.append(row["id"])
@@ -369,7 +370,7 @@ async def seed_warehouses(conn: asyncpg.Connection) -> list[uuid.UUID]:
     return ids
 
 
-async def seed_warehouse_inventory(conn: asyncpg.Connection, warehouse_ids: list[uuid.UUID], products: list[dict]) -> None:
+async def seed_warehouse_inventory(conn: ecommerce_db.Connection, warehouse_ids: list[uuid.UUID], products: list[dict]) -> None:
     """Seed inventory with varied stock levels. Some products deliberately low/out of stock."""
     count = 0
     for i, product in enumerate(products):
@@ -391,12 +392,13 @@ async def seed_warehouse_inventory(conn: asyncpg.Connection, warehouse_ids: list
     logger.info("Seeded %d warehouse inventory records", count)
 
 
-async def seed_carriers(conn: asyncpg.Connection) -> list[uuid.UUID]:
+async def seed_carriers(conn: ecommerce_db.Connection) -> list[uuid.UUID]:
     """Insert carriers and return ids."""
     ids = []
     for name, speed, rate in CARRIERS:
-        row = await conn.fetchrow(
-            "INSERT INTO carriers (name, speed_tier, base_rate) VALUES ($1, $2, $3) RETURNING id",
+        row = await conn.insert_and_fetch(
+            "INSERT INTO carriers (id, name, speed_tier, base_rate) VALUES ($1, $2, $3, $4)",
+            "SELECT id FROM carriers WHERE id = $1",
             name, speed, Decimal(str(rate)),
         )
         ids.append(row["id"])
@@ -404,7 +406,7 @@ async def seed_carriers(conn: asyncpg.Connection) -> list[uuid.UUID]:
     return ids
 
 
-async def seed_shipping_rates(conn: asyncpg.Connection, carrier_ids: list[uuid.UUID]) -> None:
+async def seed_shipping_rates(conn: ecommerce_db.Connection, carrier_ids: list[uuid.UUID]) -> None:
     """Seed shipping rate matrix: 3 carriers x 3 regions x 3 regions."""
     regions = ["east", "central", "west"]
     # (standard_days, express_days, overnight_days) base — add distance modifier
@@ -432,7 +434,7 @@ async def seed_shipping_rates(conn: asyncpg.Connection, carrier_ids: list[uuid.U
     logger.info("Seeded %d shipping rates", count)
 
 
-async def seed_coupons(conn: asyncpg.Connection) -> None:
+async def seed_coupons(conn: ecommerce_db.Connection) -> None:
     """Seed coupons."""
     now = datetime.now(timezone.utc)
     for code, desc, dtype, value, min_spend, max_disc, limit, valid_until, cats, user_email in COUPONS:
@@ -448,20 +450,20 @@ async def seed_coupons(conn: asyncpg.Connection) -> None:
     logger.info("Seeded %d coupons", len(COUPONS))
 
 
-async def seed_promotions(conn: asyncpg.Connection) -> None:
+async def seed_promotions(conn: ecommerce_db.Connection) -> None:
     """Seed promotions."""
     now = datetime.now(timezone.utc)
     for promo in PROMOTIONS:
         await conn.execute(
             """INSERT INTO promotions (name, type, rules, start_date, end_date)
-               VALUES ($1, $2, $3::jsonb, $4, $5)""",
+               VALUES ($1, $2, $3, $4, $5)""",
             promo["name"], promo["type"], json.dumps(promo["rules"]),
             now - timedelta(days=5), now + timedelta(days=promo["days_active"]),
         )
     logger.info("Seeded %d promotions", len(PROMOTIONS))
 
 
-async def seed_loyalty_tiers(conn: asyncpg.Connection) -> None:
+async def seed_loyalty_tiers(conn: ecommerce_db.Connection) -> None:
     """Seed loyalty tiers."""
     for name, min_spend, discount, free_ship, priority in LOYALTY_TIERS:
         await conn.execute(
@@ -473,7 +475,7 @@ async def seed_loyalty_tiers(conn: asyncpg.Connection) -> None:
     logger.info("Seeded %d loyalty tiers", len(LOYALTY_TIERS))
 
 
-async def seed_orders(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID], products: list[dict]) -> list[uuid.UUID]:
+async def seed_orders(conn: ecommerce_db.Connection, user_ids: dict[str, uuid.UUID], products: list[dict]) -> list[uuid.UUID]:
     """Seed 200 orders with realistic distribution."""
     customer_emails = [e for e, _, _, r, _, _ in USERS if r == "customer"]
     statuses = []
@@ -505,9 +507,10 @@ async def seed_orders(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID], 
         carrier = random.choice(CARRIERS)[0]
         tracking = f"TRK{random.randint(100000000, 999999999)}" if status in ("shipped", "out_for_delivery", "delivered") else None
 
-        row = await conn.fetchrow(
-            """INSERT INTO orders (user_id, status, total, shipping_address, billing_address, shipping_carrier, tracking_number, created_at)
-               VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8) RETURNING id""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO orders (id, user_id, status, total, shipping_address, billing_address, shipping_carrier, tracking_number, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)""",
+            "SELECT id FROM orders WHERE id = $1",
             user_id, status, total, json.dumps(address), json.dumps(address), carrier, tracking, created,
         )
         order_id = row["id"]
@@ -549,7 +552,7 @@ def _get_status_flow(final_status: str) -> list[str]:
         return [final_status]
 
 
-async def seed_reviews(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID], products: list[dict]) -> None:
+async def seed_reviews(conn: ecommerce_db.Connection, user_ids: dict[str, uuid.UUID], products: list[dict]) -> None:
     """Seed 500 reviews with 5% fake patterns."""
     customer_emails = [e for e, _, _, r, _, _ in USERS if r == "customer"]
     reasons = ["great battery life", "excellent sound quality", "comfortable fit", "fast performance",
@@ -600,14 +603,13 @@ async def seed_reviews(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID],
 
     # Update review counts on products
     await conn.execute(
-        """UPDATE products SET review_count = sub.cnt
-           FROM (SELECT product_id, COUNT(*) as cnt FROM reviews GROUP BY product_id) sub
-           WHERE products.id = sub.product_id"""
+        """UPDATE products p JOIN (SELECT product_id, COUNT(*) AS cnt FROM reviews GROUP BY product_id) sub
+           ON p.id = sub.product_id SET p.review_count = sub.cnt"""
     )
     logger.info("Seeded %d reviews", count)
 
 
-async def seed_price_history(conn: asyncpg.Connection, products: list[dict]) -> None:
+async def seed_price_history(conn: ecommerce_db.Connection, products: list[dict]) -> None:
     """Seed 90 days of price history for all products."""
     now = datetime.now(timezone.utc)
     count = 0
@@ -629,7 +631,7 @@ async def seed_price_history(conn: asyncpg.Connection, products: list[dict]) -> 
     logger.info("Seeded %d price history records", count)
 
 
-async def seed_restock_schedule(conn: asyncpg.Connection, warehouse_ids: list[uuid.UUID], products: list[dict]) -> None:
+async def seed_restock_schedule(conn: ecommerce_db.Connection, warehouse_ids: list[uuid.UUID], products: list[dict]) -> None:
     """Seed restock schedules for low-stock items."""
     now = datetime.now(timezone.utc)
     restocks = [
@@ -656,19 +658,19 @@ async def seed_restock_schedule(conn: asyncpg.Connection, warehouse_ids: list[uu
     logger.info("Seeded %d restock schedules", count)
 
 
-async def seed_agent_catalog(conn: asyncpg.Connection) -> None:
+async def seed_agent_catalog(conn: ecommerce_db.Connection) -> None:
     """Seed agent catalog entries."""
     for name, display, desc, category, icon, caps, requires_approval in AGENT_CATALOG:
         await conn.execute(
             """INSERT INTO agent_catalog (name, display_name, description, category, icon, capabilities, requires_approval)
                VALUES ($1, $2, $3, $4, $5, $6, $7)
-               ON CONFLICT (name) DO UPDATE SET display_name = EXCLUDED.display_name""",
+               ON DUPLICATE KEY UPDATE display_name = VALUES(display_name)""",
             name, display, desc, category, icon, caps, requires_approval,
         )
     logger.info("Seeded %d agent catalog entries", len(AGENT_CATALOG))
 
 
-async def seed_oauth_clients(conn: asyncpg.Connection) -> None:
+async def seed_oauth_clients(conn: ecommerce_db.Connection) -> None:
     """Seed the fixed OAuth2 client registry (AUTH_MODE=oauth)."""
     for client_id, grant_types, scopes, audiences in OAUTH_CLIENTS:
         secret = derive_client_secret(OAUTH_SEED_KEY, client_id)
@@ -678,17 +680,17 @@ async def seed_oauth_clients(conn: asyncpg.Connection) -> None:
                    (client_id, client_secret_hash, client_name, allowed_grant_types,
                     allowed_scopes, allowed_audiences)
                VALUES ($1, $2, $3, $4, $5, $6)
-               ON CONFLICT (client_id) DO UPDATE SET
-                   client_secret_hash = EXCLUDED.client_secret_hash,
-                   allowed_grant_types = EXCLUDED.allowed_grant_types,
-                   allowed_scopes = EXCLUDED.allowed_scopes,
-                   allowed_audiences = EXCLUDED.allowed_audiences""",
+               ON DUPLICATE KEY UPDATE
+                   client_secret_hash = VALUES(client_secret_hash),
+                   allowed_grant_types = VALUES(allowed_grant_types),
+                   allowed_scopes = VALUES(allowed_scopes),
+                   allowed_audiences = VALUES(allowed_audiences)""",
             client_id, secret_hash, client_id, grant_types, scopes, audiences,
         )
     logger.info("Seeded %d OAuth clients", len(OAUTH_CLIENTS))
 
 
-async def seed_agent_permissions(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID]) -> None:
+async def seed_agent_permissions(conn: ecommerce_db.Connection, user_ids: dict[str, uuid.UUID]) -> None:
     """Grant agent permissions to admin and power users."""
     admin_id = user_ids["admin.demo@gmail.com"]
     agents = [a[0] for a in AGENT_CATALOG]
@@ -697,7 +699,7 @@ async def seed_agent_permissions(conn: asyncpg.Connection, user_ids: dict[str, u
     for agent_name in agents:
         await conn.execute(
             """INSERT INTO agent_permissions (user_id, agent_name, role, granted_by)
-               VALUES ($1, $2, 'admin', $1) ON CONFLICT DO NOTHING""",
+               VALUES ($1, $2, 'admin', $1) ON DUPLICATE KEY UPDATE id=id""",
             admin_id, agent_name,
         )
 
@@ -707,7 +709,7 @@ async def seed_agent_permissions(conn: asyncpg.Connection, user_ids: dict[str, u
         for agent_name in agents:
             await conn.execute(
                 """INSERT INTO agent_permissions (user_id, agent_name, role, granted_by)
-                   VALUES ($1, $2, 'user', $3) ON CONFLICT DO NOTHING""",
+                   VALUES ($1, $2, 'user', $3) ON DUPLICATE KEY UPDATE id=id""",
                 pu_id, agent_name, admin_id,
             )
 
@@ -719,7 +721,7 @@ async def seed_agent_permissions(conn: asyncpg.Connection, user_ids: dict[str, u
         for agent_name in free_agents:
             await conn.execute(
                 """INSERT INTO agent_permissions (user_id, agent_name, role, granted_by)
-                   VALUES ($1, $2, 'user', $3) ON CONFLICT DO NOTHING""",
+                   VALUES ($1, $2, 'user', $3) ON DUPLICATE KEY UPDATE id=id""",
                 uid, agent_name, admin_id,
             )
 
@@ -732,12 +734,12 @@ async def seed_agent_permissions(conn: asyncpg.Connection, user_ids: dict[str, u
 
 async def connect_with_retry(
     dsn: str, *, max_retries: int = 15, delay: float = 2.0
-) -> asyncpg.Connection:
+) -> ecommerce_db.Connection:
     """Connect to PostgreSQL with retries for first-run init race conditions."""
     for attempt in range(1, max_retries + 1):
         try:
-            return await asyncpg.connect(dsn)
-        except (asyncpg.InvalidPasswordError, OSError, asyncpg.CannotConnectNowError) as exc:
+            return await ecommerce_db.connect(dsn)
+        except (ecommerce_db.OperationalError, OSError) as exc:
             if attempt == max_retries:
                 raise
             logger.warning(
@@ -748,13 +750,14 @@ async def connect_with_retry(
     raise RuntimeError("Unreachable")
 
 
-async def seed_carts(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID], products: list[dict]) -> None:
+async def seed_carts(conn: ecommerce_db.Connection, user_ids: dict[str, uuid.UUID], products: list[dict]) -> None:
     """Seed demo carts for test users so the cart page isn't empty."""
     # Alice gets 3 items + a shipping address
     alice_id = user_ids["alice.johnson@gmail.com"]
-    alice_cart = await conn.fetchrow(
-        """INSERT INTO carts (user_id, shipping_address, billing_address, billing_same_as_shipping)
-           VALUES ($1, $2::jsonb, $3::jsonb, TRUE) RETURNING id""",
+    alice_cart = await conn.insert_and_fetch(
+        """INSERT INTO carts (id, user_id, shipping_address, billing_address, billing_same_as_shipping)
+           VALUES ($1, $2, $3, $4, TRUE)""",
+        "SELECT id FROM carts WHERE id = $1",
         alice_id,
         json.dumps({"name": "Alice Johnson", "street": "123 Oak Street", "city": "Portland", "state": "OR", "zip": "97201", "country": "US", "phone": "503-555-0101"}),
         json.dumps({"name": "Alice Johnson", "street": "123 Oak Street", "city": "Portland", "state": "OR", "zip": "97201", "country": "US", "phone": "503-555-0101"}),
@@ -768,8 +771,9 @@ async def seed_carts(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID], p
 
     # Power user gets a cart with coupon applied
     power_id = user_ids["power.demo@gmail.com"]
-    power_cart = await conn.fetchrow(
-        "INSERT INTO carts (user_id, coupon_code, discount_amount) VALUES ($1, $2, $3) RETURNING id",
+    power_cart = await conn.insert_and_fetch(
+        "INSERT INTO carts (id, user_id, coupon_code, discount_amount) VALUES ($1, $2, $3, $4)",
+        "SELECT id FROM carts WHERE id = $1",
         power_id, "WELCOME10", Decimal("15.00"),
     )
     power_products = random.sample(products[10:20], 2)  # 2 clothing items
@@ -782,7 +786,7 @@ async def seed_carts(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID], p
     logger.info("Seeded 2 demo carts")
 
 
-async def seed_workflow_checkpoints(conn: asyncpg.Connection) -> None:
+async def seed_workflow_checkpoints(conn: ecommerce_db.Connection) -> None:
     """Drop a handful of resumable-workflow checkpoints into the table.
 
     Mirrors the shape that ``shared/checkpoint_storage.PostgresCheckpointStorage``
@@ -831,7 +835,7 @@ async def seed_workflow_checkpoints(conn: asyncpg.Connection) -> None:
     for workflow_name, payload in samples:
         await conn.execute(
             """INSERT INTO workflow_checkpoints (checkpoint_id, workflow_name, payload)
-               VALUES ($1, $2, $3::jsonb)""",
+               VALUES ($1, $2, $3)""",
             uuid.uuid4(),
             workflow_name,
             json.dumps(payload),
@@ -839,7 +843,7 @@ async def seed_workflow_checkpoints(conn: asyncpg.Connection) -> None:
     logger.info("Seeded %d workflow checkpoints", len(samples))
 
 
-async def seed_hitl_requests(conn: asyncpg.Connection, user_ids: dict[str, uuid.UUID]) -> None:
+async def seed_hitl_requests(conn: ecommerce_db.Connection, user_ids: dict[str, uuid.UUID]) -> None:
     """Create one of each HITL state so the admin pending-approvals UI
     has something to show on first login.
 
@@ -894,19 +898,18 @@ async def seed_hitl_requests(conn: asyncpg.Connection, user_ids: dict[str, uuid.
         # actually resumable via POST /api/orchestration/{run_id}/resume
         # (which correctly 409s on a request with no checkpoint to resume
         # from).
-        usage_log_id = await conn.fetchval(
-            """INSERT INTO usage_logs (user_id, agent_name, input_summary, status)
-               VALUES ($1, 'orchestrator', $2, 'success')
-               RETURNING id""",
+        usage_log_id = await conn.insert(
+            """INSERT INTO usage_logs (id, user_id, agent_name, input_summary, status)
+               VALUES ($1, $2, 'orchestrator', $3, 'success')""",
             user_ids[email],
             f"Return request for order {payload['order_id']}",
         )
         await conn.execute(
             """INSERT INTO hitl_requests
                  (workflow_run_id, user_email, kind, payload, status, responded_at, response)
-               VALUES ($1, $2, $3, $4::jsonb, $5,
-                       CASE WHEN $5 = 'pending' THEN NULL ELSE NOW() - INTERVAL '1 hour' END,
-                       $6::jsonb)""",
+               VALUES ($1, $2, $3, $4, $5,
+                       CASE WHEN $5 = 'pending' THEN NULL ELSE NOW() - INTERVAL 1 HOUR END,
+                       $6)""",
             usage_log_id,
             email,
             "return_approval",
@@ -917,79 +920,54 @@ async def seed_hitl_requests(conn: asyncpg.Connection, user_ids: dict[str, uuid.
     logger.info("Seeded %d HITL requests (pending + approved + rejected)", len(states))
 
 
-async def main() -> None:
+async def main(*, reset: bool = False) -> None:
     logger.info("Connecting to database: %s", DATABASE_URL.split("@")[-1])
     conn = await connect_with_retry(DATABASE_URL)
 
     try:
-        # Check if already seeded
-        count = await conn.fetchval("SELECT COUNT(*) FROM users")
-        if count > 0:
-            logger.info("Database already has %d users — clearing and re-seeding", count)
-            # Truncate all tables in dependency order. Phase-7 tables
-            # (workflow_checkpoints, hitl_requests) sit at the leaves so
-            # CASCADE handles them, but we list them explicitly so a
-            # future schema change doesn't silently leave demo rows.
-            # oauth_clients is included (its seed data is refreshed here);
-            # oauth_signing_keys and oauth_tokens are AS-managed runtime
-            # state, not seed data, and are deliberately left alone — a
-            # full `dev.sh --clean` volume wipe is the only thing that
-            # resets those (see docs/security-guide.md).
-            await conn.execute("""
-                TRUNCATE workflow_checkpoints, hitl_requests,
-                         agent_execution_steps, usage_logs, messages, conversations,
-                         agent_permissions, access_requests, agent_catalog,
-                         restock_schedule, shipping_rates, warehouse_inventory,
-                         price_history, product_embeddings, reviews,
-                         order_status_history, order_items, returns, orders,
-                         cart_items, carts,
-                         promotions, coupons, loyalty_tiers,
-                         carriers, warehouses, products, users,
-                         oauth_clients
-                CASCADE
-            """)
+        async with conn.named_lock("demo-seed"), conn.transaction():
+            count = await conn.fetchval("SELECT COUNT(*) FROM users")
+            if count and not reset:
+                logger.info("Database contains %d users. Seed skipped.", count)
+                return
+            if count:
+                for table in (
+                    "langgraph_writes", "langgraph_checkpoints", "hitl_requests", "workflow_checkpoints",
+                    "tool_approval_requests", "idempotency_keys", "agent_execution_steps", "usage_logs",
+                    "messages", "conversations", "agent_memories", "agent_permissions", "access_requests",
+                    "agent_catalog", "restock_schedule", "shipping_rates", "warehouse_inventory",
+                    "price_history", "product_embeddings", "reviews", "order_status_history", "order_items",
+                    "returns", "orders", "cart_items", "carts", "promotions", "coupons", "loyalty_tiers",
+                    "carriers", "warehouses", "products", "users",
+                ):
+                    await conn.execute(f"DELETE FROM `{table}`")
 
-        user_ids = await seed_users(conn)
-        products = await seed_products(conn, user_ids)
-        warehouse_ids = await seed_warehouses(conn)
-        await seed_warehouse_inventory(conn, warehouse_ids, products)
-        carrier_ids = await seed_carriers(conn)
-        await seed_shipping_rates(conn, carrier_ids)
-        await seed_coupons(conn)
-        await seed_promotions(conn)
-        await seed_loyalty_tiers(conn)
-        await seed_orders(conn, user_ids, products)
-        await seed_reviews(conn, user_ids, products)
-        await seed_price_history(conn, products)
-        await seed_restock_schedule(conn, warehouse_ids, products)
-        await seed_agent_catalog(conn)
-        await seed_oauth_clients(conn)
-        await seed_agent_permissions(conn, user_ids)
-        await seed_carts(conn, user_ids, products)
-        await seed_workflow_checkpoints(conn)
-        await seed_hitl_requests(conn, user_ids)
-
-        # Collect planner statistics before anyone queries this data.
-        #
-        # Without it the planner runs blind on freshly-loaded tables, and it
-        # picks different plans than it will once autovacuum catches up —
-        # which reorders rows that tie on the ORDER BY column, since SQL
-        # leaves the order of tied rows undefined. Nothing is *wrong* either
-        # way, but eval replay fixtures key on the exact tool payload, so a
-        # reordered tie means a fixture miss on a database that was seeded
-        # seconds ago and never analyzed. That is exactly the shape CI runs
-        # in, and it is why the product-discovery smoke suite was failing.
-        #
-        # Analyzing after a bulk load is standard practice regardless; this
-        # just makes it explicit instead of waiting on autovacuum.
-        logger.info("Analyzing tables to collect planner statistics...")
-        await conn.execute("ANALYZE")
+            user_ids = await seed_users(conn)
+            products = await seed_products(conn, user_ids)
+            warehouse_ids = await seed_warehouses(conn)
+            await seed_warehouse_inventory(conn, warehouse_ids, products)
+            carrier_ids = await seed_carriers(conn)
+            await seed_shipping_rates(conn, carrier_ids)
+            await seed_coupons(conn)
+            await seed_promotions(conn)
+            await seed_loyalty_tiers(conn)
+            await seed_orders(conn, user_ids, products)
+            await seed_reviews(conn, user_ids, products)
+            await seed_price_history(conn, products)
+            await seed_restock_schedule(conn, warehouse_ids, products)
+            await seed_agent_catalog(conn)
+            await seed_oauth_clients(conn)
+            await seed_agent_permissions(conn, user_ids)
+            await seed_carts(conn, user_ids, products)
+            await seed_workflow_checkpoints(conn)
+            await seed_hitl_requests(conn, user_ids)
 
         logger.info("Seeding complete!")
-
     finally:
         await conn.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description="Seed a MySQL database with demo data.")
+    parser.add_argument("--reset", action="store_true", help="Delete existing business data before seeding.")
+    asyncio.run(main(reset=parser.parse_args().reset))

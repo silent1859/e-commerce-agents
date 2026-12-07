@@ -118,7 +118,7 @@ async def _run_agent_native_stream(
 # ─────────────────────── Session rehydration ──────────────────────
 
 
-# Cap pulled from shared/session.py::PostgresSessionHistoryProvider.max_history.
+# Cap pulled from shared/session.py::MySqlSessionHistoryProvider.max_history.
 # Keep in lockstep — the orchestrator and the specialist host both read up to
 # this many past messages. Changing it here without updating session.py (or
 # vice versa) produces silently-different context windows between code paths.
@@ -177,11 +177,11 @@ async def _rehydrate_history_from_session(session_id: str) -> list[dict] | None:
             SELECT role, content FROM (
                 SELECT role, content, created_at
                 FROM messages
-                WHERE conversation_id = $1::uuid
+                WHERE conversation_id = $1
                   AND EXISTS (
                       SELECT 1 FROM conversations c
                         JOIN users u ON u.id = c.user_id
-                       WHERE c.id = $1::uuid AND u.email = $3
+                       WHERE c.id = $1 AND u.email = $3
                   )
                 ORDER BY created_at DESC
                 LIMIT $2
@@ -264,7 +264,7 @@ def create_agent_app(
                 return JSONResponse({"error": "No message provided"}, status_code=400)
 
             # Prefer forwarded history (legacy A2A callers); fall back to
-            # Postgres rehydration via the session id header (audit fix #14).
+            # MySQL rehydration via the session id header (audit fix #14).
             history = body.get("history", None)
             if not history:
                 session_id = request.headers.get("x-session-id", "")

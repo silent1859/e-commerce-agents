@@ -25,26 +25,26 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-import asyncpg
+import ecommerce_db
 from mcp.server.fastmcp import FastMCP
 
 logger = logging.getLogger(__name__)
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
-    "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents",
+    "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents",
 )
 
 # OAuth 2.1 resource-server mode (optional — off by default, unchanged quick-start).
 MCP_AUTH_ENABLED = os.environ.get("MCP_AUTH_ENABLED", "false").lower() == "true"
 
-_pool: asyncpg.Pool | None = None
+_pool: ecommerce_db.Pool | None = None
 
 
 @asynccontextmanager
 async def _lifespan(server: FastMCP):
     global _pool
-    _pool = await asyncpg.create_pool(DATABASE_URL, min_size=2, max_size=8)
+    _pool = await ecommerce_db.create_pool(DATABASE_URL, min_size=2, max_size=8)
     logger.info("inventory-mcp: DB pool ready")
     try:
         yield
@@ -89,7 +89,7 @@ if MCP_AUTH_ENABLED:
 mcp = FastMCP("inventory-fulfillment-mcp", **_mcp_kwargs)
 
 
-def _get_pool() -> asyncpg.Pool:
+def _get_pool() -> ecommerce_db.Pool:
     if _pool is None:
         raise RuntimeError("DB pool not initialized — server not started yet")
     return _pool

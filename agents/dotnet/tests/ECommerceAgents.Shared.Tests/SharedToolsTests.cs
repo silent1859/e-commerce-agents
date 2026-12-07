@@ -16,22 +16,22 @@ namespace ECommerceAgents.Shared.Tests;
 /// close the widest gap — <c>get_user_profile</c> alone was missing from all
 /// five specialists.
 ///
-/// Run against real Postgres rather than a mock: every one of these is a SQL
+/// Run against real MySql rather than a mock: every one of these is a SQL
 /// query, so a mock would assert that the C# calls Dapper, not that the query
 /// returns what the model needs.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class SharedToolsTests : IAsyncLifetime
 {
     private const string CustomerEmail = "shared.tools@example.com";
 
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private Guid _userId;
     private Guid _productId;
     private Guid _warehouseId;
 
-    public SharedToolsTests(PostgresFixture pg) => _pg = pg;
+    public SharedToolsTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -46,9 +46,7 @@ public sealed class SharedToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE restock_schedule, warehouse_inventory, warehouses, price_history,
-                       order_items, orders, products, loyalty_tiers, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE restock_schedule; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE price_history; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
         await conn.ExecuteAsync(
@@ -56,20 +54,15 @@ public sealed class SharedToolsTests : IAsyncLifetime
               VALUES ('gold', 3000, 10, 0, TRUE)"
         );
 
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role, loyalty_tier, total_spend)
-              VALUES (@e, 'x', 'Shared Tools User', 'customer', 'gold', 4200) RETURNING id",
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role, loyalty_tier, total_spend)
+              VALUES (@insertId, @e, 'x', 'Shared Tools User', 'customer', 'gold', 4200)",
             new { e = CustomerEmail }
         );
 
-        _productId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Test Headphones', 'desc', 'Electronics', 'Acme', 100.00) RETURNING id"
-        );
+        _productId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Test Headphones', 'desc', 'Electronics', 'Acme', 100.00)", new { });
 
-        _warehouseId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO warehouses (name, location, region) VALUES ('East DC', 'Richmond VA', 'east') RETURNING id"
-        );
+        _warehouseId = await conn.InsertAsync("INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'East DC', 'Richmond VA', 'east')", new { });
 
         await conn.ExecuteAsync(
             @"INSERT INTO warehouse_inventory (warehouse_id, product_id, quantity, reorder_threshold)
@@ -78,9 +71,8 @@ public sealed class SharedToolsTests : IAsyncLifetime
         );
 
         const string addr = "{\"street\":\"1 Test\",\"city\":\"SF\",\"state\":\"CA\",\"zip\":\"94105\",\"country\":\"US\"}";
-        var orderId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@u, 'delivered', 199.99, @a::jsonb) RETURNING id",
+        var orderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @u, 'delivered', 199.99, @a)",
             new { u = _userId, a = addr }
         );
         await conn.ExecuteAsync(
@@ -229,7 +221,7 @@ public sealed class SharedToolsTests : IAsyncLifetime
             {
                 var price = day > 7 ? 200m : 110m;
                 await conn.ExecuteAsync(
-                    "INSERT INTO price_history (product_id, price, recorded_at) VALUES (@p, @price, NOW() - (@d || ' days')::interval)",
+                    "INSERT INTO price_history (product_id, price, recorded_at) VALUES (@p, @price, NOW() - INTERVAL @d DAY)",
                     new { p = _productId, price, d = day.ToString() }
                 );
             }
@@ -249,7 +241,7 @@ public sealed class SharedToolsTests : IAsyncLifetime
         await using (var conn = await _pool.OpenAsync())
         {
             await conn.ExecuteAsync(
-                "INSERT INTO price_history (product_id, price, recorded_at) VALUES (@p, 150, NOW() - INTERVAL '1 day')",
+                "INSERT INTO price_history (product_id, price, recorded_at) VALUES (@p, 150, NOW() - INTERVAL 1 DAY)",
                 new { p = _productId }
             );
         }

@@ -108,7 +108,7 @@ public sealed class OutputSanitizerTests
     private static JsonElement Json(string raw) => JsonSerializer.Deserialize<JsonElement>(raw);
 
     /// <summary>
-    /// products.specs is JSONB and seller-editable. The sanitizer used to return
+    /// products.specs is JSON and seller-editable. The sanitizer used to return
     /// JsonElement untouched — "left opaque" — which made it a clean route for
     /// injection text to reach the model through a tool result.
     /// </summary>

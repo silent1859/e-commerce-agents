@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-import asyncpg
+import ecommerce_db
 
 from ecommerce_mcp_inventory.server import mcp, app, _get_pool
 
@@ -51,23 +51,19 @@ def test_get_pool_raises_before_startup() -> None:
 
 
 @pytest.fixture
-async def product_and_warehouse(postgres_pool: asyncpg.Pool) -> dict:
+async def product_and_warehouse(mysql_pool: ecommerce_db.Pool) -> dict:
     """Seed minimal product + warehouse + inventory rows; return ids."""
-    async with postgres_pool.acquire() as conn:
-        seller_id = await conn.fetchval(
-            """INSERT INTO users (email, name, role, password_hash)
-               VALUES ('inv_seller@test.com', 'Inv Seller', 'seller', 'hash')
-               ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-               RETURNING id"""
+    async with mysql_pool.acquire() as conn:
+        seller_id = await conn.insert(
+            """INSERT INTO users (id, email, name, role, password_hash)
+               VALUES ($1, CONCAT('inv_seller-', UUID(), '@test.com'), 'Inv Seller', 'seller', 'hash')"""
         )
-        pid = await conn.fetchval(
+        pid = await conn.insert(
             """INSERT INTO products
-                   (name, category, brand, price, original_price, rating,
+                   (id, name, category, brand, price, original_price, rating,
                     review_count, description, seller_id, is_active)
-               VALUES ('Inv Widget', 'Electronics', 'Acme', 49.99, 59.99, 4.0,
-                       5, 'An inventory widget', $1, TRUE)
-               ON CONFLICT DO NOTHING
-               RETURNING id""",
+               VALUES ($1, 'Inv Widget', 'Electronics', 'Acme', 49.99, 59.99, 4.0,
+                       5, 'An inventory widget', $2, TRUE)""",
             seller_id,
         )
         if pid is None:
@@ -75,11 +71,9 @@ async def product_and_warehouse(postgres_pool: asyncpg.Pool) -> dict:
                 "SELECT id FROM products WHERE name = 'Inv Widget' LIMIT 1"
             )
 
-        wid = await conn.fetchval(
-            """INSERT INTO warehouses (name, region, location)
-               VALUES ('Test East WH', 'east', 'Boston, MA')
-               ON CONFLICT DO NOTHING
-               RETURNING id"""
+        wid = await conn.insert(
+            """INSERT INTO warehouses (id, name, region, location)
+               VALUES ($1, 'Test East WH', 'east', 'Boston, MA')"""
         )
         if wid is None:
             wid = await conn.fetchval(
@@ -89,7 +83,7 @@ async def product_and_warehouse(postgres_pool: asyncpg.Pool) -> dict:
         await conn.execute(
             """INSERT INTO warehouse_inventory (product_id, warehouse_id, quantity, reorder_threshold)
                VALUES ($1, $2, 100, 10)
-               ON CONFLICT (product_id, warehouse_id) DO UPDATE SET quantity = 100""",
+               ON DUPLICATE KEY UPDATE quantity = 100""",
             pid,
             wid,
         )
@@ -97,10 +91,10 @@ async def product_and_warehouse(postgres_pool: asyncpg.Pool) -> dict:
 
 
 @pytest_asyncio.fixture
-async def _patched_pool(postgres_pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch):
+async def _patched_pool(mysql_pool: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch):
     """Patch module-level _pool so tool functions use the test container."""
     import ecommerce_mcp_inventory.server as srv
-    monkeypatch.setattr(srv, "_pool", postgres_pool)
+    monkeypatch.setattr(srv, "_pool", mysql_pool)
     yield
 
 

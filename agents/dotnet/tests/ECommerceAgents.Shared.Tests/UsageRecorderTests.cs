@@ -8,14 +8,14 @@ using Xunit;
 
 namespace ECommerceAgents.Shared.Tests;
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class UsageRecorderTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private Guid _userId;
 
-    public UsageRecorderTests(PostgresFixture pg) => _pg = pg;
+    public UsageRecorderTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -23,19 +23,17 @@ public sealed class UsageRecorderTests : IAsyncLifetime
 
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE agent_execution_steps, usage_logs, users RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES ('u@example.com', 'x', 'U', 'customer') RETURNING id"
-        );
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, 'u@example.com', 'x', 'U', 'customer')", new { });
     }
 
     public async Task DisposeAsync()
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE agent_execution_steps, usage_logs, users RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         await _pool.DisposeAsync();
     }

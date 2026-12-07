@@ -197,10 +197,10 @@ async def signup(body: SignupRequest) -> AuthResponse:
 
     password_hash = hash_password(body.password)
 
-    row = await pool.fetchrow(
-        """INSERT INTO users (email, password_hash, name, role, loyalty_tier)
-           VALUES ($1, $2, $3, 'customer', 'bronze')
-           RETURNING id, email, name, role, loyalty_tier, total_spend, created_at""",
+    row = await pool.insert_and_fetch(
+        """INSERT INTO users (id, email, password_hash, name, role, loyalty_tier)
+           VALUES ($1, $2, $3, $4, 'customer', 'bronze')""",
+        "SELECT id, email, name, role, loyalty_tier, total_spend, created_at FROM users WHERE id = $1",
         body.email,
         password_hash,
         body.name,
@@ -434,7 +434,7 @@ async def delete_conversation(
         user_id,
     )
 
-    if result == "UPDATE 0":
+    if result == 0:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     return {"status": "deleted"}
@@ -520,10 +520,10 @@ async def submit_access_request(
             body.role_requested,
         )
 
-        row = await pool.fetchrow(
-            """INSERT INTO access_requests (user_id, agent_name, role_requested, use_case, status, resolved_at)
-               VALUES ($1, $2, $3, $4, 'approved', NOW())
-               RETURNING id, status, created_at""",
+        row = await pool.insert_and_fetch(
+            """INSERT INTO access_requests (id, user_id, agent_name, role_requested, use_case, status, resolved_at)
+               VALUES ($1, $2, $3, $4, $5, 'approved', NOW())""",
+            "SELECT id, status, created_at FROM access_requests WHERE id = $1",
             user_id,
             body.agent_name,
             body.role_requested,
@@ -538,10 +538,10 @@ async def submit_access_request(
         }
 
     # Create pending request
-    row = await pool.fetchrow(
-        """INSERT INTO access_requests (user_id, agent_name, role_requested, use_case)
-           VALUES ($1, $2, $3, $4)
-           RETURNING id, status, created_at""",
+    row = await pool.insert_and_fetch(
+        """INSERT INTO access_requests (id, user_id, agent_name, role_requested, use_case)
+           VALUES ($1, $2, $3, $4, $5)""",
+        "SELECT id, status, created_at FROM access_requests WHERE id = $1",
         user_id,
         body.agent_name,
         body.role_requested,
@@ -660,7 +660,7 @@ async def approve_request(
             await conn.execute(
                 """INSERT INTO agent_permissions (user_id, agent_name, role, granted_by)
                    VALUES ($1, $2, $3, $4)
-                   ON CONFLICT (user_id, agent_name) DO UPDATE SET role = $3, granted_by = $4""",
+                   ON DUPLICATE KEY UPDATE role = $3, granted_by = $4""",
                 str(req["user_id"]),
                 req["agent_name"],
                 req["role_requested"],
@@ -724,10 +724,10 @@ async def get_agent_stats(user: dict[str, Any] = Depends(require_auth)) -> list[
         """SELECT
                agent_name,
                COUNT(*) as request_count,
-               AVG(duration_ms)::integer as avg_duration_ms,
+               CAST(ROUND(AVG(duration_ms)) AS SIGNED) as avg_duration_ms,
                COALESCE(SUM(tokens_in) + SUM(tokens_out), 0) as total_tokens
            FROM usage_logs
-           WHERE created_at >= NOW() - INTERVAL '30 days'
+           WHERE created_at >= NOW() - INTERVAL 30 DAY
            GROUP BY agent_name""",
     )
     return [
@@ -753,10 +753,10 @@ async def get_usage_stats(admin: dict[str, Any] = Depends(require_admin)) -> dic
                COUNT(DISTINCT user_id) as unique_users,
                SUM(tokens_in) as total_tokens_in,
                SUM(tokens_out) as total_tokens_out,
-               AVG(duration_ms)::integer as avg_duration_ms,
+               CAST(ROUND(AVG(duration_ms)) AS SIGNED) as avg_duration_ms,
                SUM(tool_calls_count) as total_tool_calls
            FROM usage_logs
-           WHERE created_at >= NOW() - INTERVAL '30 days'""",
+           WHERE created_at >= NOW() - INTERVAL 30 DAY""",
     )
 
     # Per-agent breakdown
@@ -767,10 +767,10 @@ async def get_usage_stats(admin: dict[str, Any] = Depends(require_admin)) -> dic
                COUNT(DISTINCT user_id) as unique_users,
                SUM(tokens_in) as tokens_in,
                SUM(tokens_out) as tokens_out,
-               AVG(duration_ms)::integer as avg_duration_ms,
-               COUNT(*) FILTER (WHERE status = 'error') as error_count
+               CAST(ROUND(AVG(duration_ms)) AS SIGNED) as avg_duration_ms,
+               COUNT(CASE WHEN status = 'error' THEN 1 END) as error_count
            FROM usage_logs
-           WHERE created_at >= NOW() - INTERVAL '30 days'
+           WHERE created_at >= NOW() - INTERVAL 30 DAY
            GROUP BY agent_name
            ORDER BY request_count DESC""",
     )
@@ -782,7 +782,7 @@ async def get_usage_stats(admin: dict[str, Any] = Depends(require_admin)) -> dic
                COUNT(*) as request_count,
                COUNT(DISTINCT user_id) as unique_users
            FROM usage_logs
-           WHERE created_at >= NOW() - INTERVAL '7 days'
+           WHERE created_at >= NOW() - INTERVAL 7 DAY
            GROUP BY DATE(created_at)
            ORDER BY day DESC""",
     )
@@ -968,7 +968,7 @@ async def get_audit_log(
         idx += 1
 
     if search:
-        conditions.append(f"(u.email ILIKE ${idx} OR ul.input_summary ILIKE ${idx})")
+        conditions.append(f"(LOWER(u.email) LIKE LOWER(${idx}) OR LOWER(ul.input_summary) LIKE LOWER(${idx}))")
         args.append(f"%{search}%")
         idx += 1
 
@@ -981,7 +981,7 @@ async def get_audit_log(
                ul.trace_id, ul.created_at,
                u.email as user_email, u.name as user_name
            FROM usage_logs ul
-           LEFT JOIN users u ON ul.user_id::uuid = u.id
+           LEFT JOIN users u ON ul.user_id = u.id
            {where}
            ORDER BY ul.created_at DESC
            LIMIT ${idx} OFFSET ${idx + 1}""",
@@ -1032,7 +1032,7 @@ async def get_audit_log(
 
     total = await pool.fetchval(
         f"""SELECT COUNT(*) FROM usage_logs ul
-            LEFT JOIN users u ON ul.user_id::uuid = u.id
+            LEFT JOIN users u ON ul.user_id = u.id
             {where}""",
         *args,
     )
@@ -1189,10 +1189,10 @@ async def get_run_checkpoints(run_id: str, user: dict[str, Any] = Depends(requir
             {
                 "id": str(hitl["id"]),
                 "status": hitl["status"],
-                # asyncpg returns JSONB as raw str with no codec configured
+                # MySQL returns JSON as raw str with no codec configured
                 # (shared/db.py registers none) — verified directly, not
-                # assumed; every other JSONB read in this codebase (e.g.
-                # PostgresCheckpointStorage._payload) has the same guard.
+                # assumed; every other JSON read in this codebase (e.g.
+                # MySqlCheckpointStorage._payload) has the same guard.
                 "payload": json.loads(hitl["payload"]) if isinstance(hitl["payload"], str) else hitl["payload"],
                 "response": (json.loads(hitl["response"]) if isinstance(hitl["response"], str) else hitl["response"]),
                 "created_at": hitl["created_at"].isoformat(),
@@ -1238,7 +1238,7 @@ async def list_products(
         args.append(max_price)
         idx += 1
     if search:
-        conditions.append(f"(p.name ILIKE ${idx} OR p.description ILIKE ${idx})")
+        conditions.append(f"(LOWER(p.name) LIKE LOWER(${idx}) OR LOWER(p.description) LIKE LOWER(${idx}))")
         args.append(f"%{search}%")
         idx += 1
 
@@ -1585,10 +1585,10 @@ async def return_order(order_id: str, body: ReturnOrderRequest, user: dict = Dep
 
     async with pool.acquire() as conn:
         async with conn.transaction():
-            ret = await conn.fetchrow(
-                """INSERT INTO returns (order_id, user_id, reason, status, return_label_url, refund_method, refund_amount)
-                   VALUES ($1, $2, $3, 'requested', $4, $5, $6)
-                   RETURNING id""",
+            ret = await conn.insert_and_fetch(
+                """INSERT INTO returns (id, order_id, user_id, reason, status, return_label_url, refund_method, refund_amount)
+                   VALUES ($1, $2, $3, $4, 'requested', $5, $6, $7)""",
+                "SELECT id FROM returns WHERE id = $1",
                 order_id,
                 str(order["user_id"]),
                 body.reason,
@@ -1841,10 +1841,9 @@ async def get_cart(user: dict = Depends(require_auth)):
         user_id,
     )
     if not cart:
-        cart = await pool.fetchrow(
-            """INSERT INTO carts (user_id) VALUES ($1)
-               RETURNING id, coupon_code, discount_amount, shipping_address, billing_address,
-                         billing_same_as_shipping""",
+        cart = await pool.insert_and_fetch(
+            """INSERT INTO carts (id, user_id) VALUES ($1, $2)""",
+            "SELECT id, coupon_code, discount_amount, shipping_address, billing_address, billing_same_as_shipping FROM carts WHERE id = $1",
             user_id,
         )
 
@@ -1925,8 +1924,9 @@ async def add_cart_item(body: AddToCartRequest, user: dict = Depends(require_aut
     # Get or create cart
     cart = await pool.fetchrow("SELECT id FROM carts WHERE user_id = $1", user_id)
     if not cart:
-        cart = await pool.fetchrow(
-            "INSERT INTO carts (user_id) VALUES ($1) RETURNING id",
+        cart = await pool.insert_and_fetch(
+            "INSERT INTO carts (id, user_id) VALUES ($1, $2)",
+            "SELECT id FROM carts WHERE id = $1",
             user_id,
         )
     cart_id = str(cart["id"])
@@ -1935,8 +1935,7 @@ async def add_cart_item(body: AddToCartRequest, user: dict = Depends(require_aut
     await pool.execute(
         """INSERT INTO cart_items (cart_id, product_id, quantity)
            VALUES ($1, $2, $3)
-           ON CONFLICT (cart_id, product_id)
-           DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity""",
+           ON DUPLICATE KEY UPDATE quantity = cart_items.quantity + VALUES(quantity)""",
         cart_id,
         body.product_id,
         body.quantity,
@@ -2102,8 +2101,9 @@ async def update_cart_address(body: CartAddressRequest, user: dict = Depends(req
     # Get or create cart
     cart = await pool.fetchrow("SELECT id FROM carts WHERE user_id = $1", user_id)
     if not cart:
-        cart = await pool.fetchrow(
-            "INSERT INTO carts (user_id) VALUES ($1) RETURNING id",
+        cart = await pool.insert_and_fetch(
+            "INSERT INTO carts (id, user_id) VALUES ($1, $2)",
+            "SELECT id FROM carts WHERE id = $1",
             user_id,
         )
     cart_id = str(cart["id"])
@@ -2116,8 +2116,8 @@ async def update_cart_address(body: CartAddressRequest, user: dict = Depends(req
 
     await pool.execute(
         """UPDATE carts
-           SET shipping_address = COALESCE($1::jsonb, shipping_address),
-               billing_address = COALESCE($2::jsonb, billing_address),
+           SET shipping_address = COALESCE($1, shipping_address),
+               billing_address = COALESCE($2, billing_address),
                billing_same_as_shipping = $3,
                updated_at = NOW()
            WHERE id = $4""",
@@ -2269,11 +2269,11 @@ async def _do_checkout(user_id: str, body: CheckoutRequest) -> dict:
 
             # 12. Insert order
             total_discount = round(coupon_discount + loyalty_discount, 2)
-            order = await conn.fetchrow(
-                """INSERT INTO orders (user_id, status, total, shipping_address, billing_address,
+            order = await conn.insert_and_fetch(
+                """INSERT INTO orders (id, user_id, status, total, shipping_address, billing_address,
                                        shipping_carrier, tracking_number, coupon_code, discount_amount)
-                   VALUES ($1, 'placed', $2, $3::jsonb, $4::jsonb, $5, $6, $7, $8)
-                   RETURNING id""",
+                   VALUES ($1, $2, 'placed', $3, $4, $5, $6, $7, $8, $9)""",
+                "SELECT id FROM orders WHERE id = $1",
                 user_id,
                 total,
                 shipping_address,
@@ -2456,7 +2456,7 @@ async def delete_user_memory(
         memory_id,
         email,
     )
-    if result == "UPDATE 0":
+    if result == 0:
         raise HTTPException(status_code=404, detail="Memory not found")
     return {"deleted": True}
 

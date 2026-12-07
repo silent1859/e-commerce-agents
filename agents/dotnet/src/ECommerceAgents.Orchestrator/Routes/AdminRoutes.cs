@@ -115,8 +115,7 @@ public static class AdminRoutes
         await conn.ExecuteAsync(
             @"INSERT INTO agent_permissions (user_id, agent_name, role, granted_by)
               VALUES (@u, @n, @r, @a)
-              ON CONFLICT (user_id, agent_name)
-              DO UPDATE SET role = @r, granted_by = @a",
+              ON DUPLICATE KEY UPDATE role = @r, granted_by = @a",
             new
             {
                 u = (Guid)req.user_id,
@@ -187,10 +186,10 @@ public static class AdminRoutes
                   COUNT(DISTINCT user_id) AS unique_users,
                   SUM(tokens_in) AS total_tokens_in,
                   SUM(tokens_out) AS total_tokens_out,
-                  AVG(duration_ms)::int AS avg_duration_ms,
+                  CAST(ROUND(AVG(duration_ms)) AS SIGNED) AS avg_duration_ms,
                   SUM(tool_calls_count) AS total_tool_calls
               FROM usage_logs
-              WHERE created_at >= NOW() - INTERVAL '30 days'"
+              WHERE created_at >= NOW() - INTERVAL 30 DAY"
         );
 
         var byAgent = (await conn.QueryAsync(
@@ -200,10 +199,10 @@ public static class AdminRoutes
                   COUNT(DISTINCT user_id) AS unique_users,
                   SUM(tokens_in) AS tokens_in,
                   SUM(tokens_out) AS tokens_out,
-                  AVG(duration_ms)::int AS avg_duration_ms,
-                  COUNT(*) FILTER (WHERE status = 'error') AS error_count
+                  CAST(ROUND(AVG(duration_ms)) AS SIGNED) AS avg_duration_ms,
+                  COUNT(CASE WHEN status = 'error' THEN 1 END) AS error_count
               FROM usage_logs
-              WHERE created_at >= NOW() - INTERVAL '30 days'
+              WHERE created_at >= NOW() - INTERVAL 30 DAY
               GROUP BY agent_name
               ORDER BY request_count DESC"
         )).Select(r => new
@@ -223,7 +222,7 @@ public static class AdminRoutes
                   COUNT(*) AS request_count,
                   COUNT(DISTINCT user_id) AS unique_users
               FROM usage_logs
-              WHERE created_at >= NOW() - INTERVAL '7 days'
+              WHERE created_at >= NOW() - INTERVAL 7 DAY
               GROUP BY DATE(created_at)
               ORDER BY day DESC"
         )).Select(r => new
@@ -286,7 +285,7 @@ public static class AdminRoutes
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
-            conditions.Add("(u.email ILIKE @search OR ul.input_summary ILIKE @search)");
+            conditions.Add("(LOWER(u.email) LIKE LOWER(@search) OR LOWER(ul.input_summary) LIKE LOWER(@search))");
             parameters.Add("search", $"%{search}%");
         }
         var where = conditions.Count > 0 ? "WHERE " + string.Join(" AND ", conditions) : "";

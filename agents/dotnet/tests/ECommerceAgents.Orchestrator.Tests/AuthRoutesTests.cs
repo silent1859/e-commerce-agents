@@ -18,15 +18,15 @@ namespace ECommerceAgents.Orchestrator.Tests;
 /// auth-server). The AS itself is stubbed via <see cref="StaticResponseHandler"/>
 /// — these are route-level tests, not a live-AS integration test.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class AuthRoutesTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string Email = "authroutes@example.com";
     private const string Password = "correct horse battery staple";
 
-    public AuthRoutesTests(PostgresFixture pg) => _pg = pg;
+    public AuthRoutesTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -35,10 +35,7 @@ public sealed class AuthRoutesTests : IAsyncLifetime
 
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       messages, conversations, warehouse_inventory,
-                       warehouses, reviews, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(Password);

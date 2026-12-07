@@ -17,7 +17,7 @@ import hashlib
 import json
 import logging
 
-import asyncpg
+import ecommerce_db
 from cryptography.fernet import Fernet, InvalidToken
 from joserfc.jwk import RSAKey
 
@@ -66,7 +66,7 @@ def reset_cache_for_tests() -> None:
     _active_kid, _active_key = None, None
 
 
-async def ensure_active_key(pool: asyncpg.Pool) -> tuple[str, RSAKey]:
+async def ensure_active_key(pool: ecommerce_db.Pool) -> tuple[str, RSAKey]:
     """Return the ``(kid, private_key)`` pair, bootstrapping one on first boot.
 
     Idempotent and process-cached: repeated calls after the first return the
@@ -93,8 +93,8 @@ async def ensure_active_key(pool: asyncpg.Pool) -> tuple[str, RSAKey]:
 
     await pool.execute(
         """INSERT INTO oauth_signing_keys (kid, alg, public_jwk, private_pem_enc, is_active)
-           VALUES ($1, 'RS256', $2::jsonb, $3, TRUE)
-           ON CONFLICT (kid) DO NOTHING""",
+           VALUES ($1, 'RS256', $2, $3, TRUE)
+           ON DUPLICATE KEY UPDATE kid=kid""",
         kid,
         json.dumps(public_jwk),
         _encrypt_private_pem(pem),
@@ -104,7 +104,7 @@ async def ensure_active_key(pool: asyncpg.Pool) -> tuple[str, RSAKey]:
     return _active_kid, _active_key
 
 
-async def get_jwks(pool: asyncpg.Pool) -> dict:
+async def get_jwks(pool: ecommerce_db.Pool) -> dict:
     """Return the public JWKS document: active plus any not-yet-expired retired keys."""
     rows = await pool.fetch("SELECT public_jwk FROM oauth_signing_keys WHERE is_active = TRUE OR retired_at IS NULL")
 

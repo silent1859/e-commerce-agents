@@ -9,13 +9,13 @@ using Xunit;
 
 namespace ECommerceAgents.PricingPromotions.Tests;
 
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class PricingToolsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private PricingTools _tools = null!;
     private const string Email = "tester@example.com";
@@ -23,7 +23,7 @@ public sealed class PricingToolsTests : IAsyncLifetime
     private Guid _productElectronicsId;
     private Guid _productClothingId;
 
-    public PricingToolsTests(PostgresFixture pg)
+    public PricingToolsTests(MySqlFixture pg)
     {
         _pg = pg;
         RequestContext.CurrentUserEmail = Email;
@@ -42,7 +42,7 @@ public sealed class PricingToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE promotions, coupons, loyalty_tiers, products, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE promotions; TRUNCATE TABLE coupons; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         RequestContext.CurrentUserEmail = "";
         await _pool.DisposeAsync();
@@ -212,7 +212,7 @@ public sealed class PricingToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE promotions, coupons, loyalty_tiers, products, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE promotions; TRUNCATE TABLE coupons; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
         // User on the silver tier (5% loyalty).
@@ -229,34 +229,28 @@ public sealed class PricingToolsTests : IAsyncLifetime
                      ('gold', 1000, 10)"
         );
 
-        _productElectronicsId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Headphones', 'Sample', 'Electronics', 'X', 200)
-              RETURNING id"
-        );
-        _productClothingId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('T-Shirt', 'Sample', 'Clothing', 'Y', 30)
-              RETURNING id"
-        );
+        _productElectronicsId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Headphones', 'Sample', 'Electronics', 'X', 200)", new { });
+        _productClothingId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'T-Shirt', 'Sample', 'Clothing', 'Y', 30)", new { });
 
         await conn.ExecuteAsync(
             @"INSERT INTO coupons (code, description, discount_type, discount_value, min_spend, max_discount, valid_from, valid_until, applicable_categories, user_specific_email, is_active)
               VALUES
-                ('SAVE10',     '10% off',           'percentage', 10, 0,   NULL, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', NULL, NULL, TRUE),
-                ('SAVE10MAX',  '10% off, max $15',  'percentage', 10, 0,   15,   NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', NULL, NULL, TRUE),
-                ('FLAT100',    '$100 off',          'fixed',      100, 0,  NULL, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', NULL, NULL, TRUE),
-                ('MIN50',      '15% off above $50', 'percentage', 15, 50,  NULL, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', NULL, NULL, TRUE),
-                ('ELEC15',     'Electronics 15%',   'percentage', 15, 0,   NULL, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', ARRAY['Electronics'], NULL, TRUE),
-                ('VIPONLY',    'VIP only',          'percentage', 50, 0,   NULL, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', NULL, 'vip@example.com', TRUE),
-                ('EXPIRED10',  'expired',           'percentage', 10, 0,   NULL, NOW() - INTERVAL '60 days', NOW() - INTERVAL '1 day', NULL, NULL, TRUE)"
+                ('SAVE10',     '10% off',           'percentage', 10, 0,   NULL, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, NULL, NULL, TRUE),
+                ('SAVE10MAX',  '10% off, max $15',  'percentage', 10, 0,   15,   NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, NULL, NULL, TRUE),
+                ('FLAT100',    '$100 off',          'fixed',      100, 0,  NULL, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, NULL, NULL, TRUE),
+                ('MIN50',      '15% off above $50', 'percentage', 15, 50,  NULL, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, NULL, NULL, TRUE),
+                ('ELEC15',     'Electronics 15%',   'percentage', 15, 0,   NULL, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, JSON_ARRAY('Electronics'), NULL, TRUE),
+                ('VIPONLY',    'VIP only',          'percentage', 50, 0,   NULL, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, NULL, 'vip@example.com', TRUE),
+                ('EXPIRED10',  'expired',           'percentage', 10, 0,   NULL, NOW() - INTERVAL 60 DAY, NOW() - INTERVAL 1 DAY, NULL, NULL, TRUE)"
         );
 
         // Bundle promo requiring both products.
         var rules = $"{{\"product_ids\":[\"{_productElectronicsId}\",\"{_productClothingId}\"],\"discount_pct\":20}}";
         await conn.ExecuteAsync(
             @"INSERT INTO promotions (name, type, rules, start_date, end_date, is_active)
-              VALUES ('Spring bundle', 'bundle', @rules::jsonb, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', TRUE)",
+              VALUES ('Spring bundle', 'bundle', @rules, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, TRUE)",
             new { rules }
         );
     }

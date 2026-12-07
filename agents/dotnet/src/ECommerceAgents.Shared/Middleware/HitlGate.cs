@@ -101,10 +101,8 @@ public sealed class HitlGate
             Guid? sessionId = Guid.TryParse(RequestContext.CurrentSessionId, out var sid) ? sid : null;
 
             await using var conn = await _pool.OpenAsync();
-            requestId = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO tool_approval_requests (user_email, session_id, agent_name, tool_name, tool_input)
-                  VALUES (@email, @session, @agent, @tool, @input::jsonb)
-                  RETURNING id",
+            requestId = await conn.InsertAsync(@"INSERT INTO tool_approval_requests (id, user_email, session_id, agent_name, tool_name, tool_input)
+                  VALUES (@insertId, @email, @session, @agent, @tool, @input)",
                 new
                 {
                     email = string.IsNullOrEmpty(email) ? "unknown" : email,

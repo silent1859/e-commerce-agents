@@ -36,7 +36,7 @@ public sealed record GroundingReport(IReadOnlyList<ClaimVerdict> Verdicts)
 }
 
 /// <summary>
-/// Checks extracted claims against Postgres — the .NET twin of Python's
+/// Checks extracted claims against MySql — the .NET twin of Python's
 /// <c>shared/grounding/verifier.py</c>.
 /// </summary>
 /// <remarks>
@@ -78,7 +78,7 @@ public sealed class GroundingVerifier(DatabasePool pool)
         var productIds = ParseGuids(claims.Products.Select(p => p.Id));
         var productRows = productIds.Count == 0
             ? []
-            : (await conn.QueryAsync("SELECT id, name, price FROM products WHERE id = ANY(@ids)", new { ids = productIds.ToArray() }))
+            : (await conn.QueryAsync("SELECT id, name, price FROM products WHERE id IN @ids", new { ids = productIds.ToArray() }))
                 .ToDictionary(r => ((Guid)r.id).ToString(), r => (Name: (string)r.name, Price: (decimal)r.price), StringComparer.OrdinalIgnoreCase);
 
         foreach (var claim in claims.Products)
@@ -102,7 +102,7 @@ public sealed class GroundingVerifier(DatabasePool pool)
         var orderIds = ParseGuids(claims.Orders.Select(o => o.Id));
         var orderRows = orderIds.Count == 0
             ? []
-            : (await conn.QueryAsync("SELECT id, status, total, tracking_number FROM orders WHERE id = ANY(@ids)", new { ids = orderIds.ToArray() }))
+            : (await conn.QueryAsync("SELECT id, status, total, tracking_number FROM orders WHERE id IN @ids", new { ids = orderIds.ToArray() }))
                 .ToDictionary(
                     r => ((Guid)r.id).ToString(),
                     r => (Status: (string)r.status, Total: (decimal)r.total, Tracking: (string?)r.tracking_number),
@@ -129,8 +129,8 @@ public sealed class GroundingVerifier(DatabasePool pool)
         if (bareIds.Count > 0)
         {
             var known = (await conn.QueryAsync<Guid>(
-                @"SELECT id FROM products WHERE id = ANY(@ids)
-                  UNION SELECT id FROM orders WHERE id = ANY(@ids)",
+                @"SELECT id FROM products WHERE id IN @ids
+                  UNION SELECT id FROM orders WHERE id IN @ids",
                 new { ids = bareIds.ToArray() }
             )).Select(g => g.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
 

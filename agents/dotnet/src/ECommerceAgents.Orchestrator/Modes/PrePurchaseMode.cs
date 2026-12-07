@@ -101,7 +101,7 @@ public sealed partial class PrePurchaseMode(DatabasePool pool) : IOrchestrationM
         foreach (var word in words)
         {
             var hit = await conn.ExecuteScalarAsync<Guid?>(
-                "SELECT id FROM products WHERE is_active = TRUE AND name ILIKE @pattern LIMIT 1",
+                "SELECT id FROM products WHERE is_active = TRUE AND LOWER(name) LIKE LOWER(@pattern) LIMIT 1",
                 new { pattern = $"%{word}%" }
             );
             if (hit is not null)

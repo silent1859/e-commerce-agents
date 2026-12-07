@@ -8,7 +8,7 @@ namespace ECommerceAgents.Shared.A2A;
 /// Mirrors Python's <c>agent_host._rehydrate_history_from_session</c>
 /// (audit fix #14): specialists no longer rely solely on a forwarded
 /// history payload — when one isn't present, they pull their own recent
-/// context straight from Postgres via the session id (= conversation id)
+/// context straight from MySql via the session id (= conversation id)
 /// header.
 /// </summary>
 public static class HistoryRehydrator

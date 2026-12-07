@@ -6,7 +6,7 @@ Framework alongside the Python backend at `../python/`. Development here is Pyth
 full parity today versus still on the .NET backlog.
 
 Both stacks share:
-- Postgres schema at `../../docker/postgres/init.sql`
+- Postgres schema at `../../docker/mysql/init.sql`
 - Prompt YAML at `../python/config/prompts/`
 - Seed data produced by `../../scripts/seed.py`
 - Next.js frontend at `../../web/` (selects backend via `ORCHESTRATOR_URL`, server-side)

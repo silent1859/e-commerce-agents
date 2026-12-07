@@ -15,19 +15,19 @@ namespace ECommerceAgents.Shared.Tests;
 /// Returns and loyalty (#18, #33 PR 5b) — the last of the shared tool library,
 /// and the two most destructive tools in it.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class ReturnAndLoyaltyToolsTests : IAsyncLifetime
 {
     private const string CustomerEmail = "returns.tools@example.com";
 
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private AgentSettings _settings = null!;
     private Guid _userId;
     private Guid _deliveredOrderId;
     private Guid _placedOrderId;
 
-    public ReturnAndLoyaltyToolsTests(PostgresFixture pg) => _pg = pg;
+    public ReturnAndLoyaltyToolsTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -42,33 +42,29 @@ public sealed class ReturnAndLoyaltyToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, returns, order_items, orders,
-                       products, loyalty_tiers, users RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE returns; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         await conn.ExecuteAsync(
             @"INSERT INTO loyalty_tiers (name, min_spend, discount_pct, free_shipping_threshold, priority_support)
               VALUES ('bronze', 0, 0, NULL, FALSE), ('gold', 3000, 10, 0, TRUE)"
         );
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role, loyalty_tier, total_spend)
-              VALUES (@e, 'x', 'Returns User', 'customer', 'gold', 4200) RETURNING id",
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role, loyalty_tier, total_spend)
+              VALUES (@insertId, @e, 'x', 'Returns User', 'customer', 'gold', 4200)",
             new { e = CustomerEmail }
         );
 
         const string addr = "{\"street\":\"1 Test\",\"city\":\"SF\",\"state\":\"CA\",\"zip\":\"94105\",\"country\":\"US\"}";
-        _deliveredOrderId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@u, 'delivered', 250.00, @a::jsonb) RETURNING id",
+        _deliveredOrderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @u, 'delivered', 250.00, @a)",
             new { u = _userId, a = addr }
         );
-        _placedOrderId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address)
-              VALUES (@u, 'placed', 99.00, @a::jsonb) RETURNING id",
+        _placedOrderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+              VALUES (@insertId, @u, 'placed', 99.00, @a)",
             new { u = _userId, a = addr }
         );
         await conn.ExecuteAsync(
             @"INSERT INTO order_status_history (order_id, status, timestamp)
-              VALUES (@o, 'delivered', NOW() - INTERVAL '5 days')",
+              VALUES (@o, 'delivered', NOW() - INTERVAL 5 DAY)",
             new { o = _deliveredOrderId }
         );
     }
@@ -125,7 +121,7 @@ public sealed class ReturnAndLoyaltyToolsTests : IAsyncLifetime
         await using (var conn = await _pool.OpenAsync())
         {
             await conn.ExecuteAsync(
-                "UPDATE order_status_history SET timestamp = NOW() - INTERVAL '45 days' WHERE order_id = @o",
+                "UPDATE order_status_history SET timestamp = NOW() - INTERVAL 45 DAY WHERE order_id = @o",
                 new { o = _deliveredOrderId }
             );
         }
@@ -147,12 +143,9 @@ public sealed class ReturnAndLoyaltyToolsTests : IAsyncLifetime
         Guid otherOrder;
         await using (var conn = await _pool.OpenAsync())
         {
-            var otherUser = await conn.ExecuteScalarAsync<Guid>(
-                "INSERT INTO users (email, password_hash, name, role) VALUES ('someone.else@example.com','x','Other','customer') RETURNING id"
-            );
-            otherOrder = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO orders (user_id, status, total, shipping_address)
-                  VALUES (@u, 'delivered', 10, '{}'::jsonb) RETURNING id",
+            var otherUser = await conn.InsertAsync("INSERT INTO users (id, email, password_hash, name, role) VALUES (@insertId, 'someone.else@example.com','x','Other','customer')", new { });
+            otherOrder = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address)
+                  VALUES (@insertId, @u, 'delivered', 10, '{}')",
                 new { u = otherUser }
             );
         }

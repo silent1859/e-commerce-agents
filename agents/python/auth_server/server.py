@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-import asyncpg
+import ecommerce_db
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc6749 import AuthorizationServer as _BaseAuthorizationServer
 from authlib.oauth2.rfc6749.grants import ClientCredentialsGrant
@@ -47,7 +47,7 @@ class SimpleRequest:
 
 
 class OAuthAuthorizationServer(_BaseAuthorizationServer):
-    def __init__(self, client_store: ClientStore, pool: asyncpg.Pool, issuer: str, kid: str, signing_key):
+    def __init__(self, client_store: ClientStore, pool: ecommerce_db.Pool, issuer: str, kid: str, signing_key):
         super().__init__(
             scopes_supported=[
                 "api:chat",

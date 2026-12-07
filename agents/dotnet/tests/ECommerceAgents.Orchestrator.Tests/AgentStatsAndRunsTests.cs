@@ -17,17 +17,17 @@ namespace ECommerceAgents.Orchestrator.Tests;
 /// entirely from the .NET orchestrator. Mirrors Python's <c>get_agent_stats</c>
 /// and <c>list_runs</c> (<c>routes.py:1095-1117</c> / <c>:1406-1491</c>).
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class AgentStatsAndRunsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string AliceEmail = "alice-stats@example.com";
     private const string BobEmail = "bob-stats@example.com";
     private Guid _aliceId;
     private Guid _bobId;
 
-    public AgentStatsAndRunsTests(PostgresFixture pg) => _pg = pg;
+    public AgentStatsAndRunsTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -36,18 +36,12 @@ public sealed class AgentStatsAndRunsTests : IAsyncLifetime
 
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       messages, conversations, warehouse_inventory,
-                       warehouses, agent_execution_steps, usage_logs,
-                       reviews, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE agent_execution_steps; TRUNCATE TABLE usage_logs; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
-        _aliceId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO users (email, password_hash, name, role) VALUES (@e, 'x', 'Alice', 'customer') RETURNING id",
+        _aliceId = await conn.InsertAsync("INSERT INTO users (id, email, password_hash, name, role) VALUES (@insertId, @e, 'x', 'Alice', 'customer')",
             new { e = AliceEmail }
         );
-        _bobId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO users (email, password_hash, name, role) VALUES (@e, 'x', 'Bob', 'customer') RETURNING id",
+        _bobId = await conn.InsertAsync("INSERT INTO users (id, email, password_hash, name, role) VALUES (@insertId, @e, 'x', 'Bob', 'customer')",
             new { e = BobEmail }
         );
     }

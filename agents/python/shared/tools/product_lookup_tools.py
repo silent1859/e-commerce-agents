@@ -42,7 +42,7 @@ async def find_product_by_name(
         # each word — same word-splitting approach search_products uses,
         # so "Sony headphones" still finds "Sony WH-1000XM5".
         exact = await conn.fetchrow(
-            "SELECT id, name FROM products WHERE is_active = TRUE AND name ILIKE $1 LIMIT 1",
+            "SELECT id, name FROM products WHERE is_active = TRUE AND LOWER(name) LIKE LOWER($1) LIMIT 1",
             name,
         )
         if exact:
@@ -52,7 +52,7 @@ async def find_product_by_name(
         if not words:
             return {"found": False, "message": f"No product matching '{name}'"}
 
-        conditions = " AND ".join(f"name ILIKE ${i + 1}" for i in range(len(words)))
+        conditions = " AND ".join(f"LOWER(name) LIKE LOWER(${i + 1})" for i in range(len(words)))
         args = [f"%{w}%" for w in words]
         row = await conn.fetchrow(
             f"SELECT id, name FROM products WHERE is_active = TRUE AND {conditions} LIMIT 1",

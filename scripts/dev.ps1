@@ -29,8 +29,7 @@
     Target the .NET backend (docker-compose.dotnet.yml) instead of Python.
 
 .PARAMETER Demo
-    Pull prebuilt images from GHCR instead of building. The fast path: no local
-    build, one command. Override the tag with $env:IMAGE_TAG (default: latest).
+    Build and start the demo stack from the current source.
 
 .EXAMPLE
     ./scripts/dev.ps1
@@ -75,7 +74,6 @@ if ($Dotnet) {
     $ComposeArgs        = @('compose', '-f', 'docker-compose.dotnet.yml')
     $AppProfiles        = @('--profile', 'seed', '--profile', 'agents', '--profile', 'mcp', '--profile', 'frontend')
     $RunProfiles        = @('--profile', 'agents', '--profile', 'mcp', '--profile', 'frontend')
-    $PgDataVolumeRegex  = 'pgdata-dotnet$'
     $StackName          = '.NET'
     $OtherStackProject  = 'e-commerce-agents'
     $OtherStackName     = 'Python'
@@ -84,7 +82,6 @@ if ($Dotnet) {
     $ComposeArgs        = @('compose')
     $AppProfiles        = @('--profile', 'seed', '--profile', 'agents', '--profile', 'frontend')
     $RunProfiles        = @('--profile', 'agents', '--profile', 'frontend')
-    $PgDataVolumeRegex  = '_pgdata$'
     $StackName          = 'Python'
     $OtherStackProject  = 'e-commerce-agents-dotnet'
     $OtherStackName     = '.NET'
@@ -202,71 +199,14 @@ function Wait-ForHttp {
     throw "$Name did not respond at $Url within ${TimeoutSeconds}s"
 }
 
-function Repair-StaleDatabaseVolume {
-    <#
-        A pgdata volume left over from an older run keeps its original password,
-        so the container starts healthy but every connection is rejected. dev.sh
-        carries the same recovery; without it the seeder fails with an
-        authentication error that looks like a config problem.
-    #>
-    $probe = @('exec', '-T', 'db', 'sh', '-c',
-               'PGPASSWORD=ecommerce_secret psql -h 127.0.0.1 -U ecommerce -d ecommerce_agents -c "SELECT 1"')
-    & docker @($ComposeArgs + $probe) *> $null
-    if ($LASTEXITCODE -eq 0) { return }
-
-    Write-Warn 'Database auth failed — stale Docker volume detected. Reinitializing...'
-    Invoke-Compose -Arguments @('stop', 'db') -AllowFailure -Quiet
-    Invoke-Compose -Arguments @('rm', '-f', 'db') -AllowFailure -Quiet
-
-    $volumes = (& docker volume ls -q) | Where-Object { $_ -match $PgDataVolumeRegex }
-    foreach ($volume in $volumes) { & docker volume rm $volume *> $null }
-
-    Invoke-Compose -Arguments @('up', '-d', 'db')
-    Wait-ForHealth -Name 'PostgreSQL' -TimeoutSeconds 60 -Probe @(
-        'exec', 'db', 'pg_isready', '-h', '127.0.0.1', '-U', 'ecommerce', '-d', 'ecommerce_agents')
-    Write-Ok 'Database reinitialized with correct credentials'
-}
-
 function Assert-DatabaseSchema {
-    <#
-        .SYNOPSIS
-        Verifies the SCHEMA matches, not just the credentials.
-
-        .DESCRIPTION
-        A volume can authenticate perfectly and still carry a schema from before
-        the last init.sql change. That is the more common way to land here —
-        pulling new commits and restarting the same stack, rather than switching
-        stacks — and it is nastier than an auth failure, because nothing errors.
-        Search quietly returns nothing and the agent says "I couldn't find any",
-        which reads like an empty catalogue rather than a broken index.
-
-        products.search_vector is the canary: it arrived with the v1.2.0
-        full-text search work, so any volume predating that lacks it. Hardcoded
-        on purpose — deriving the check from init.sql would be clever and would
-        drift.
-    #>
-    $query = "SELECT 1 FROM information_schema.columns WHERE table_name = 'products' AND column_name = 'search_vector'"
+    $query = 'SELECT cosine_similarity(JSON_ARRAY(1), JSON_ARRAY(1))'
     $probe = @('exec', '-T', 'db', 'sh', '-c',
-               "PGPASSWORD=ecommerce_secret psql -h 127.0.0.1 -U ecommerce -d ecommerce_agents -tAc `"$query`"")
+               "MYSQL_PWD=ecommerce_secret mysql -h 127.0.0.1 -u ecommerce ecommerce_agents -Nse `"$query`"")
     $result = & docker @($ComposeArgs + $probe) 2>$null
-    if ($result -match '1') { return }
-
-    Write-Host ''
-    Write-Warn 'Database schema is out of date — products.search_vector is missing.'
-    Write-Host ''
-    Write-Host '  Your Postgres volume predates the full-text search change. The stack will'
-    Write-Host '  start and look healthy, and every product search will silently return'
-    Write-Host '  nothing. Refusing to start into that.'
-    Write-Host ''
-    Write-Host '  Two ways forward:'
-    Write-Host ''
-    Write-Host '    Recreate the volume (loses local data, reseeds from scratch):'
-    Write-Host '      ./scripts/dev.ps1 -Clean'
-    Write-Host ''
-    Write-Host '    Or apply the schema in place, keeping your data:'
-    Write-Host '      docker compose exec -T db psql -U ecommerce -d ecommerce_agents < docker/postgres/init.sql'
-    Write-Host ''
-    exit 1
+    if ($LASTEXITCODE -ne 0 -or $result -ne '1') {
+        throw 'MySQL schema check failed. See docs/mysql-migration.md.'
+    }
 }
 
 function Show-Summary {
@@ -322,34 +262,9 @@ try {
     }
 
     # ── Demo mode ────────────────────────────────────────────
-    # Mirrors dev.sh's --demo: a self-contained fast path with its own exit
-    # rather than conditionals threaded through the build/seed/up flow. There
-    # is no build step, docker-compose.demo.yml carries no profiles, and its
-    # depends_on: service_completed_successfully lets compose sequence the
-    # seeder itself.
     if ($Demo) {
-        $tag = if ($env:IMAGE_TAG) { $env:IMAGE_TAG } else { 'latest' }
-        $env:IMAGE_TAG = $tag
-        Write-Step "Demo mode — pulling prebuilt images (tag: $tag)"
-        Write-Info 'No local build. Images come from ghcr.io/nitin27may/e-commerce-agents'
-
-        & docker compose -f docker-compose.demo.yml pull
-        if ($LASTEXITCODE -ne 0) {
-            Write-Err 'Could not pull one or more images.'
-            Write-Host ''
-            Write-Host '  Most likely causes:'
-            Write-Host '    - The tag does not exist yet.'
-            Write-Host '    - A package is still private. Anonymous pulls fail with an auth'
-            Write-Host '      error that reads like a network problem — see docs/releasing.md.'
-            Write-Host ''
-            Write-Host '  To build from source instead, drop the -Demo switch:'
-            Write-Host '    ./scripts/dev.ps1'
-            exit 1
-        }
-        Write-Ok 'Images pulled'
-
-        Write-Step 'Starting the stack'
-        & docker compose -f docker-compose.demo.yml up -d
+        Write-Step 'Building and starting the demo stack'
+        & docker compose -f docker-compose.demo.yml up --build -d
         if ($LASTEXITCODE -ne 0) { Write-Err 'Stack failed to start'; exit 1 }
 
         Wait-ForHttp -Name 'Orchestrator' -Url 'http://localhost:8080/health' -TimeoutSeconds 120
@@ -366,10 +281,9 @@ try {
         Write-Step 'Running seeder'
         Assert-SingleStack
         Invoke-Compose -Arguments @('up', '-d', 'db', 'redis', 'aspire')
-        Wait-ForHealth -Name 'PostgreSQL' -TimeoutSeconds 60 -Probe @(
-            'exec', 'db', 'pg_isready', '-h', '127.0.0.1', '-U', 'ecommerce', '-d', 'ecommerce_agents')
+        Wait-ForHealth -Name 'MySQL' -TimeoutSeconds 60 -Probe @(
+            'exec', 'db', 'mysqladmin', 'ping', '-h', '127.0.0.1', '--silent')
         Wait-ForHealth -Name 'Redis' -Probe @('exec', 'redis', 'redis-cli', 'ping')
-        Repair-StaleDatabaseVolume
         Assert-DatabaseSchema
         Invoke-Compose -Arguments @('--profile', 'seed', 'run', '--rm', 'seeder')
         Write-Ok 'Seeder complete'
@@ -393,10 +307,9 @@ try {
     # ── Infrastructure ───────────────────────────────────────
     Write-Step 'Starting infrastructure (db, redis, aspire)'
     Invoke-Compose -Arguments @('up', '-d', 'db', 'redis', 'aspire')
-    Wait-ForHealth -Name 'PostgreSQL' -TimeoutSeconds 60 -Probe @(
-        'exec', 'db', 'pg_isready', '-h', '127.0.0.1', '-U', 'ecommerce', '-d', 'ecommerce_agents')
+    Wait-ForHealth -Name 'MySQL' -TimeoutSeconds 60 -Probe @(
+        'exec', 'db', 'mysqladmin', 'ping', '-h', '127.0.0.1', '--silent')
     Wait-ForHealth -Name 'Redis' -Probe @('exec', 'redis', 'redis-cli', 'ping')
-    Repair-StaleDatabaseVolume
     Assert-DatabaseSchema
     Write-Ok 'Infrastructure is ready'
 

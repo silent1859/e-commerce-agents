@@ -20,7 +20,7 @@ namespace ECommerceAgents.Orchestrator.Tests;
 
 /// <summary>
 /// Minimal in-memory host for testing route handlers. Wires the real
-/// <see cref="DatabasePool"/> so routes hit the Postgres testcontainer,
+/// <see cref="DatabasePool"/> so routes hit the MySql testcontainer,
 /// but replaces auth with a middleware that just stamps
 /// <see cref="RequestContext.CurrentUserEmail"/> from the
 /// <c>X-Test-Email</c> header — no JWT, no signup required.

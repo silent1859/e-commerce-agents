@@ -2,7 +2,7 @@
 
 When ``settings.MCP_ENABLED`` is True the agent connects to the Inventory MCP
 server (``ecommerce_mcp_inventory.server``) via ``MCPStreamableHTTPTool`` instead
-of calling asyncpg directly. Both modes expose the same capabilities.
+of calling MySQL directly. Both modes expose the same capabilities.
 """
 
 from agent_framework._mcp import MCPStreamableHTTPTool
@@ -50,7 +50,7 @@ _mcp_inventory_http_client = None
 def create_inventory_fulfillment_agent() -> AgentLike:
     """Create the Inventory & Fulfillment ChatAgent.
 
-    Uses the MCP server when ``MCP_ENABLED=true``, direct asyncpg tools otherwise.
+    Uses the MCP server when ``MCP_ENABLED=true``, direct MySQL tools otherwise.
     """
     global _mcp_inventory_http_client
     if settings.MCP_ENABLED:

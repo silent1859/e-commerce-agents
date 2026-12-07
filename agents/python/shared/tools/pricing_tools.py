@@ -26,7 +26,7 @@ async def get_price_history(
         rows = await conn.fetch(
             """SELECT price, recorded_at
                FROM price_history
-               WHERE product_id = $1 AND recorded_at >= NOW() - ($2 || ' days')::interval
+               WHERE product_id = $1 AND recorded_at >= NOW() - INTERVAL $2 DAY
                ORDER BY recorded_at""",
             product_id, str(days),
         )

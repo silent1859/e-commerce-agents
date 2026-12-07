@@ -30,7 +30,7 @@ namespace ECommerceAgents.Shared.Tests;
 /// every checkpoint to JSON text, throw away the store, the manager and the workflow
 /// object, rebuild all three from that text alone, and only then deliver the response.
 /// Nothing but the serialized bytes crosses the boundary — which is exactly what a
-/// Postgres-backed store gives you across a process restart.
+/// MySql-backed store gives you across a process restart.
 ///
 /// <b>Result: it works.</b> The restored run re-raises <c>RequestInfoEvent</c> carrying the
 /// same <c>RequestId</c>, and the graph continues once the response is delivered. So .NET
@@ -159,7 +159,7 @@ public sealed class MafCheckpointResumeSpikeTests
 
     /// <summary>
     /// An <see cref="ICheckpointStore{T}"/> whose entire contents can be reduced to a
-    /// string and rebuilt from it — standing in for the Postgres-backed store, and the
+    /// string and rebuilt from it — standing in for the MySql-backed store, and the
     /// reason this spike proves something a purely in-memory manager could not.
     /// </summary>
     private sealed class JsonTextCheckpointStore : ICheckpointStore<JsonElement>

@@ -1,0 +1,14 @@
+[project]
+name = "ecommerce-db"
+version = "0.1.0"
+description = "Async MySQL access for E-Commerce Agents"
+requires-python = ">=3.12"
+dependencies = ["aiomysql>=0.2,<1", "PyMySQL[rsa]>=1.1,<2", "opentelemetry-api>=1.28,<2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ecommerce_db"]
+

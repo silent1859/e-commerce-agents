@@ -1,6 +1,6 @@
 -- ============================================================
 -- E-Commerce Agents — Database Schema
--- PostgreSQL 16 + pgvector
+-- Legacy PostgreSQL 16 + pgvector schema for import rehearsals
 -- ============================================================
 
 CREATE EXTENSION IF NOT EXISTS vector;

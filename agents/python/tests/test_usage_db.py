@@ -12,7 +12,7 @@ import json
 import time
 from uuid import UUID
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 
@@ -58,14 +58,14 @@ def test_usage_timer_zero_before_exit() -> None:
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     """Inject the test pool into shared.db so log_* functions use it."""
     monkeypatch.setattr(shared_db, "_pool", clean_db)
     return clean_db
 
 
 @pytest.mark.asyncio
-async def test_log_agent_usage_returns_uuid(db_pool: asyncpg.Pool) -> None:
+async def test_log_agent_usage_returns_uuid(db_pool: ecommerce_db.Pool) -> None:
     result = await log_agent_usage(
         user_id=None,
         agent_name="product-discovery",
@@ -80,7 +80,7 @@ async def test_log_agent_usage_returns_uuid(db_pool: asyncpg.Pool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_log_agent_usage_persists_row(db_pool: asyncpg.Pool) -> None:
+async def test_log_agent_usage_persists_row(db_pool: ecommerce_db.Pool) -> None:
     usage_id = await log_agent_usage(
         user_id=None,
         agent_name="order-management",
@@ -98,7 +98,7 @@ async def test_log_agent_usage_persists_row(db_pool: asyncpg.Pool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_log_execution_step_persists_row(db_pool: asyncpg.Pool) -> None:
+async def test_log_execution_step_persists_row(db_pool: ecommerce_db.Pool) -> None:
     usage_id = await log_agent_usage(
         user_id=None,
         agent_name="review-sentiment",
@@ -127,7 +127,7 @@ async def test_log_execution_step_persists_row(db_pool: asyncpg.Pool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_log_agent_usage_truncates_long_summary(db_pool: asyncpg.Pool) -> None:
+async def test_log_agent_usage_truncates_long_summary(db_pool: ecommerce_db.Pool) -> None:
     long_summary = "x" * 1000
     usage_id = await log_agent_usage(
         user_id=None,

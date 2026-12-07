@@ -59,7 +59,7 @@ public static class SellerRoutes
                      p.original_price, p.image_url, p.rating, p.review_count, p.is_active
               FROM products p
               WHERE p.seller_id = @u
-                AND (@category::text IS NULL OR p.category = @category)
+                AND (@category IS NULL OR p.category = @category)
               ORDER BY p.created_at DESC
               LIMIT @limit OFFSET @offset",
             new { u = userId, category, limit = clampedLimit, offset = clampedOffset }
@@ -82,7 +82,7 @@ public static class SellerRoutes
 
         var total = await conn.ExecuteScalarAsync<long>(
             @"SELECT COUNT(*) FROM products p
-              WHERE p.seller_id = @u AND (@category::text IS NULL OR p.category = @category)",
+              WHERE p.seller_id = @u AND (@category IS NULL OR p.category = @category)",
             new { u = userId, category }
         );
 
@@ -117,7 +117,7 @@ public static class SellerRoutes
               JOIN products p ON oi.product_id = p.id
               JOIN users buyer ON o.user_id = buyer.id
               WHERE p.seller_id = @u
-                AND (@status::text IS NULL OR o.status = @status)
+                AND (@status IS NULL OR o.status = @status)
               GROUP BY o.id, o.status, o.total, o.created_at, buyer.name, buyer.email
               ORDER BY o.created_at DESC
               LIMIT @limit OFFSET @offset",
@@ -138,7 +138,7 @@ public static class SellerRoutes
               FROM orders o
               JOIN order_items oi ON oi.order_id = o.id
               JOIN products p ON oi.product_id = p.id
-              WHERE p.seller_id = @u AND (@status::text IS NULL OR o.status = @status)",
+              WHERE p.seller_id = @u AND (@status IS NULL OR o.status = @status)",
             new { u = userId, status }
         );
 

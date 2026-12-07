@@ -3,7 +3,7 @@ Phase 7 Refactor 06 — AgentSession / HistoryProvider backend tests.
 
 Covers all three ``HistoryProvider`` backends exposed by
 ``shared.session`` without touching a live database — the Postgres path
-uses an ``asyncpg``-shaped fake pool so we only exercise the SQL the
+uses an ``MySQL``-shaped fake pool so we only exercise the SQL the
 provider emits.
 """
 
@@ -19,7 +19,7 @@ from agent_framework import AgentSession, Message
 from shared.session import (
     FileSessionHistoryProvider,
     InMemorySessionHistoryProvider,
-    PostgresSessionHistoryProvider,
+    MySqlSessionHistoryProvider,
     get_history_as_dicts,
     get_history_provider,
     session_from_id,
@@ -121,7 +121,7 @@ async def test_postgres_provider_reads_messages_in_order() -> None:
             {"role": "assistant", "content": "hello"},
         ]
     )
-    provider = PostgresSessionHistoryProvider(pool, max_history=25)
+    provider = MySqlSessionHistoryProvider(pool, max_history=25)
     messages = await provider.get_messages("11111111-1111-1111-1111-111111111111")
 
     assert [m.text for m in messages] == ["hi", "hello"]
@@ -135,7 +135,7 @@ async def test_postgres_provider_reads_messages_in_order() -> None:
 @pytest.mark.asyncio
 async def test_postgres_provider_skips_empty_contents_on_save() -> None:
     pool = _FakePool()
-    provider = PostgresSessionHistoryProvider(pool)
+    provider = MySqlSessionHistoryProvider(pool)
     await provider.save_messages(
         "22222222-2222-2222-2222-222222222222",
         [
@@ -153,7 +153,7 @@ async def test_postgres_provider_skips_empty_contents_on_save() -> None:
 @pytest.mark.asyncio
 async def test_postgres_provider_noop_when_session_id_missing() -> None:
     pool = _FakePool()
-    provider = PostgresSessionHistoryProvider(pool)
+    provider = MySqlSessionHistoryProvider(pool)
     assert await provider.get_messages(None) == []
     await provider.save_messages(None, [Message(role="user", contents=["x"])])
     assert pool.conn.executed == []
@@ -182,8 +182,8 @@ def test_get_history_provider_selects_file_backend(monkeypatch: pytest.MonkeyPat
 def test_get_history_provider_requires_pool_for_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
     from shared import config as config_mod
 
-    monkeypatch.setattr(config_mod.settings, "MAF_SESSION_BACKEND", "postgres")
-    with pytest.raises(ValueError, match="requires an asyncpg pool"):
+    monkeypatch.setattr(config_mod.settings, "MAF_SESSION_BACKEND", "mysql")
+    with pytest.raises(ValueError, match="requires an MySQL pool"):
         get_history_provider()
 
 

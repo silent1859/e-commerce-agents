@@ -45,12 +45,10 @@ public sealed class UsageRecorder
         try
         {
             await using var conn = await _pool.OpenAsync(ct);
-            var id = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO usage_logs
-                  (user_id, agent_name, session_id, trace_id, input_summary,
+            var id = await conn.InsertAsync(@"INSERT INTO usage_logs
+                  (id, user_id, agent_name, session_id, trace_id, input_summary,
                    tokens_in, tokens_out, tool_calls_count, duration_ms, status, error_message)
-                  VALUES (@u, @n, @s, @t, @i, @ti, @to, @tc, @d, @st, @e)
-                  RETURNING id",
+                  VALUES (@insertId, @u, @n, @s, @t, @i, @ti, @to, @tc, @d, @st, @e)",
                 new
                 {
                     u = userId,
@@ -92,7 +90,7 @@ public sealed class UsageRecorder
             await conn.ExecuteAsync(
                 @"INSERT INTO agent_execution_steps
                   (usage_log_id, step_index, tool_name, tool_input, tool_output, status, duration_ms)
-                  VALUES (@u, @i, @n, @in::jsonb, @out::jsonb, @st, @d)",
+                  VALUES (@u, @i, @n, @in, @out, @st, @d)",
                 new
                 {
                     u = usageLogId,

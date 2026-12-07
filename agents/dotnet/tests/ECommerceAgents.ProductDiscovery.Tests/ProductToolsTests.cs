@@ -5,7 +5,7 @@ using ECommerceAgents.Shared.Configuration;
 using ECommerceAgents.Shared.Data;
 using ECommerceAgents.TestFixtures;
 using FluentAssertions;
-using Npgsql;
+using MySqlConnector;
 using Xunit;
 
 namespace ECommerceAgents.ProductDiscovery.Tests;
@@ -13,10 +13,10 @@ namespace ECommerceAgents.ProductDiscovery.Tests;
 /// <summary>
 /// xUnit collection definitions must live in the same assembly as the
 /// tests that consume them, so we re-declare one here that shares the
-/// <see cref="PostgresFixture"/> from <c>ECommerceAgents.TestFixtures</c>.
+/// <see cref="MySqlFixture"/> from <c>ECommerceAgents.TestFixtures</c>.
 /// </summary>
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
 /// <summary>
 /// Locks in audit fix #3: <c>ORDER BY</c> + <c>LIMIT</c> are no longer
@@ -24,14 +24,14 @@ public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture
 /// the hardcoded sort-clause whitelist (or the documented default) and
 /// the <c>LIMIT</c> must clamp to ≤100.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class ProductToolsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private ProductTools _tools = null!;
 
-    public ProductToolsTests(PostgresFixture pg) => _pg = pg;
+    public ProductToolsTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -40,23 +40,12 @@ public sealed class ProductToolsTests : IAsyncLifetime
         _tools = new ProductTools(_pool, EmbeddingClientFactory.CreateProvider(settings));
         await SeedProductsAsync();
 
-        // ivfflat is an approximate-nearest-neighbor index; with only a handful of
-        // rows and the schema's `lists = 10`, the default probes=1 can skip most
-        // clusters entirely and miss real matches. Raising it database-wide (so it
-        // applies regardless of which pooled connection FindSimilarProducts/
-        // SemanticSearch happen to get) makes the embedding-ordering tests below
-        // deterministic — a tuning knob, not a correctness fix for production,
-        // where the catalog is large enough for the default to behave normally.
-        await using (var conn = await _pool.OpenAsync())
-        {
-            await conn.ExecuteAsync("ALTER DATABASE ecommerce_test SET ivfflat.probes = 10");
-        }
     }
 
     public async Task DisposeAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE products RESTART IDENTITY CASCADE");
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE products; SET FOREIGN_KEY_CHECKS=1");
         await _pool.DisposeAsync();
     }
 
@@ -75,7 +64,7 @@ public sealed class ProductToolsTests : IAsyncLifetime
     [Fact]
     public async Task SearchProducts_IgnoresMaliciousSortBy()
     {
-        // The classic SQL-injection probe — must not raise an Npgsql
+        // The classic SQL-injection probe — must not raise an MySqlConnector
         // syntax error, must not run the injected payload. Falls back
         // to the default ORDER BY.
         var injection = "1; DROP TABLE products; --";
@@ -221,15 +210,13 @@ public sealed class ProductToolsTests : IAsyncLifetime
     private async Task<(Guid Anc, Guid Exact, Guid Decoy, Guid Kettle)> SeedFtsCatalogAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE products RESTART IDENTITY CASCADE");
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE products; SET FOREIGN_KEY_CHECKS=1");
 
         async Task<Guid> InsertAsync(
             string name, string description, string category, decimal price, decimal rating) =>
-            await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO products
-                    (name, description, category, brand, price, rating, review_count, is_active)
-                  VALUES (@name, @description, @category, 'BrandX', @price, @rating, 10, TRUE)
-                  RETURNING id",
+            await conn.InsertAsync(@"INSERT INTO products
+                    (id, name, description, category, brand, price, rating, review_count, is_active)
+                  VALUES (@insertId, @name, @description, @category, 'BrandX', @price, @rating, 10, TRUE)",
                 new { name, description, category, price, rating }
             );
 
@@ -253,9 +240,35 @@ public sealed class ProductToolsTests : IAsyncLifetime
         return (anc, exact, decoy, kettle);
     }
 
+    [Fact]
+    public async Task SemanticSearch_IncludesVectorOnlyProduct()
+    {
+        var embeddingProvider = new ReplayEmbeddingProvider();
+        const string query = "headphones";
+        var vector = await embeddingProvider.EmbedAsVectorLiteralAsync(query);
+        await using var conn = await _pool.OpenAsync();
+        var pid = await conn.QuerySingleAsync<Guid>("SELECT id FROM products WHERE name = 'product-1'");
+        await conn.ExecuteAsync(
+            @"INSERT INTO product_embeddings (product_id, embedding, embedding_model, source_hash)
+              SELECT id, @vector, 'replay', SHA2(JSON_ARRAY(name, description, category, brand, price, specs), 256)
+              FROM products WHERE id = @pid",
+            new { pid, vector }
+        );
+
+        var tools = new ProductTools(_pool, embeddingProvider);
+        var results = await tools.SemanticSearch(query);
+
+        results.Should().ContainSingle();
+        results[0].Id.Should().Be(pid.ToString());
+        results[0].Similarity.Should().BeApproximately(1.0, 0.001);
+
+        await conn.ExecuteAsync("UPDATE products SET description = 'Revised product' WHERE id = @pid", new { pid });
+        (await tools.SemanticSearch(query)).Should().BeEmpty();
+    }
+
     // ─────────────────────── FindSimilarProducts ─────────────
     // No live embedding API call needed — the tool only reads pre-stored
-    // pgvector rows, so tests seed product_embeddings directly with
+    // dense retrieval rows, so tests seed product_embeddings directly with
     // literal vectors rather than mocking OpenAI.Embeddings.EmbeddingClient.
 
     [Fact]
@@ -282,7 +295,7 @@ public sealed class ProductToolsTests : IAsyncLifetime
         results.First(r => r.Id == farId.ToString()).Similarity.Should().BeApproximately(0.0, 0.0001);
     }
 
-    /// <summary>Seeds 3 products with hand-built 1536-dim pgvector rows: <c>refId</c>
+    /// <summary>Seeds 3 products with hand-built 1536-dim dense retrieval rows: <c>refId</c>
     /// and <c>closeId</c> get an identical "hot at index 0" vector (cosine
     /// similarity 1.0), <c>farId</c> gets an orthogonal "hot at index 1" vector
     /// (cosine similarity 0.0) — a deterministic ordering with no API call.</summary>
@@ -291,11 +304,9 @@ public sealed class ProductToolsTests : IAsyncLifetime
         await using var conn = await _pool.OpenAsync();
 
         async Task<Guid> InsertProductAsync(string name) =>
-            await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO products
-                    (name, description, category, brand, price, rating, review_count, is_active)
-                  VALUES (@name, 'embedding test product', 'Electronics', 'BrandX', 50.0, 4.5, 5, TRUE)
-                  RETURNING id",
+            await conn.InsertAsync(@"INSERT INTO products
+                    (id, name, description, category, brand, price, rating, review_count, is_active)
+                  VALUES (@insertId, @name, 'embedding test product', 'Electronics', 'BrandX', 50.0, 4.5, 5, TRUE)",
                 new { name }
             );
 
@@ -311,7 +322,7 @@ public sealed class ProductToolsTests : IAsyncLifetime
         }
 
         await conn.ExecuteAsync(
-            "INSERT INTO product_embeddings (product_id, embedding) VALUES (@pid, @vec::vector)",
+            "INSERT INTO product_embeddings (product_id, embedding, embedding_model) VALUES (@pid, @vec, 'text-embedding-3-small')",
             new[]
             {
                 new { pid = refId, vec = HotVector(0) },
@@ -326,13 +337,13 @@ public sealed class ProductToolsTests : IAsyncLifetime
     private async Task SeedProductsAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE products RESTART IDENTITY CASCADE");
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE products; SET FOREIGN_KEY_CHECKS=1");
         await conn.ExecuteAsync(
             @"INSERT INTO products
                 (id, name, description, category, brand, price, original_price, rating, review_count, is_active, image_url, specs)
               SELECT
-                gen_random_uuid(),
-                'product-' || g,
+                UUID(),
+                CONCAT('product-', g),
                 'a wireless gadget',
                 'Electronics',
                 'BrandX',
@@ -342,8 +353,8 @@ public sealed class ProductToolsTests : IAsyncLifetime
                 5,
                 TRUE,
                 'https://example.com/img.jpg',
-                '{}'::jsonb
-              FROM generate_series(1, 5) AS g"
+                '{}'
+              FROM (SELECT 1 AS g UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) s"
         );
     }
 }

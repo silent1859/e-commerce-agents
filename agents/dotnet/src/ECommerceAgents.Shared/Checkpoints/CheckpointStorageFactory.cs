@@ -9,12 +9,12 @@ namespace ECommerceAgents.Shared.Checkpoints;
 /// <summary>
 /// Builds the <see cref="CheckpointManager"/> workflows check point through, keyed off
 /// <see cref="AgentSettings.MafCheckpointBackend"/> — the same
-/// <c>memory | file | postgres</c> values Python's <c>MAF_CHECKPOINT_BACKEND</c> takes.
+/// <c>memory | file | mysql</c> values Python's <c>MAF_CHECKPOINT_BACKEND</c> takes.
 /// </summary>
 /// <remarks>
 /// Returns MAF's own <see cref="CheckpointManager"/> rather than a bespoke interface.
 /// Two of the three backends are now SDK-provided, and the third is
-/// <see cref="PostgresJsonCheckpointStore"/>. Until this change the setting was read,
+/// <see cref="MySqlJsonCheckpointStore"/>. Until this change the setting was read,
 /// validated, registered in DI — and consumed by nothing.
 /// </remarks>
 public static class CheckpointStorageFactory
@@ -36,7 +36,7 @@ public static class CheckpointStorageFactory
         ArgumentNullException.ThrowIfNull(settings);
 
         var backend = string.IsNullOrEmpty(settings.MafCheckpointBackend)
-            ? "postgres"
+            ? "mysql"
             : settings.MafCheckpointBackend.ToLowerInvariant();
 
         return backend switch
@@ -46,11 +46,11 @@ public static class CheckpointStorageFactory
                 new FileSystemJsonCheckpointStore(Directory.CreateDirectory(settings.MafCheckpointDir)),
                 SerializerOptions
             ),
-            "postgres" => pool is null
+            "mysql" => pool is null
                 ? throw new InvalidOperationException(
-                    "The postgres checkpoint backend requires a DatabasePool — pass one to Build, or set MAF_CHECKPOINT_BACKEND=file|memory for dev."
+                    "The mysql checkpoint backend requires a DatabasePool — pass one to Build, or set MAF_CHECKPOINT_BACKEND=file|memory for dev."
                 )
-                : CheckpointManager.CreateJson(new PostgresJsonCheckpointStore(pool, workflowName), SerializerOptions),
+                : CheckpointManager.CreateJson(new MySqlJsonCheckpointStore(pool, workflowName), SerializerOptions),
             _ => throw new InvalidOperationException($"Unknown MAF_CHECKPOINT_BACKEND: {backend}"),
         };
     }

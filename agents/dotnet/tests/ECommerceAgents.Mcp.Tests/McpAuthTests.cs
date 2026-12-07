@@ -36,13 +36,13 @@ namespace ECommerceAgents.Mcp.Tests;
 /// convention as the orchestrator/agent-side
 /// <c>AgentAuthMiddlewareInterAgentTests.cs</c>.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class McpAuthTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
 
-    public McpAuthTests(PostgresFixture pg) => _pg = pg;
+    public McpAuthTests(MySqlFixture pg) => _pg = pg;
 
     public Task InitializeAsync()
     {

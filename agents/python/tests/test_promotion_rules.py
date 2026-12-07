@@ -46,7 +46,7 @@ async def _product(db, name: str, category: str, price: float) -> str:
 async def _promotion(db, name: str, type_: str, rules: dict) -> None:
     await db.execute(
         """INSERT INTO promotions (name, type, rules, start_date, end_date, is_active)
-           VALUES ($1, $2, $3, NOW() - INTERVAL '1 day', NOW() + INTERVAL '30 days', TRUE)""",
+           VALUES ($1, $2, $3, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 30 DAY, TRUE)""",
         name,
         type_,
         json.dumps(rules),

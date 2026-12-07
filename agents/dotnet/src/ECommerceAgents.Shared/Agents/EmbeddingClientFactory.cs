@@ -9,7 +9,7 @@ namespace ECommerceAgents.Shared.Agents;
 /// <summary>
 /// Mirrors Python's <c>shared/factory.py::get_embeddings_client</c> +
 /// <c>get_embedding_model</c>: builds the OpenAI / Azure OpenAI embeddings
-/// client used for pgvector-backed semantic search. Same provider switch
+/// client used for dense semantic search. Same provider switch
 /// as <see cref="ChatClientFactory"/>, kept as a separate factory since
 /// embeddings and chat completions are different client/model pairs.
 /// </summary>
@@ -34,6 +34,13 @@ public static class EmbeddingClientFactory
 
     public static EmbeddingClient CreateEmbeddingClient(AgentSettings settings)
     {
+        if (!string.IsNullOrWhiteSpace(settings.EmbeddingBaseUrl))
+        {
+            var options = new OpenAIClientOptions { Endpoint = new Uri(settings.EmbeddingBaseUrl) };
+            var key = string.IsNullOrWhiteSpace(settings.EmbeddingApiKey) ? "local" : settings.EmbeddingApiKey;
+            return new OpenAIClient(new ApiKeyCredential(key), options).GetEmbeddingClient(settings.EmbeddingModel);
+        }
+
         if (string.Equals(settings.LlmProvider, "azure", StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(settings.AzureOpenAiEndpoint))
@@ -75,8 +82,10 @@ public static class EmbeddingClientFactory
 
     /// <summary>Azure deployment name when set, else the plain model name — matches
     /// Python's <c>get_embedding_model</c> precedence exactly.</summary>
-    private static string EmbeddingModelName(AgentSettings settings) =>
-        !string.IsNullOrWhiteSpace(settings.AzureEmbeddingDeployment)
+    public static string EmbeddingModelName(AgentSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.EmbeddingBaseUrl)
+        && string.Equals(settings.LlmProvider, "azure", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(settings.AzureEmbeddingDeployment)
             ? settings.AzureEmbeddingDeployment
             : settings.EmbeddingModel;
 }

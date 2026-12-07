@@ -2,7 +2,7 @@ using ECommerceAgents.Shared.Configuration;
 using ECommerceAgents.Shared.Context;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Npgsql;
+using MySqlConnector;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -29,7 +29,7 @@ namespace ECommerceAgents.Shared.Telemetry;
 /// lines against Python's 441 and implied a missing metrics provider. This
 /// file was 65 lines, and Python emits <i>no custom metrics</i> — its metrics
 /// value comes entirely from auto-instrumentation. So the real gap was
-/// narrower and more specific than "add metrics": no Npgsql instrumentation
+/// narrower and more specific than "add metrics": no MySqlConnector instrumentation
 /// (the package was already referenced and never called), no meter provider
 /// at all, no log bridge, and no session/user enrichment on any span.
 ///
@@ -63,7 +63,7 @@ public static class TelemetrySetup
                 // Package was already referenced here and called from nowhere,
                 // so every database call was invisible in the trace tree while
                 // Python showed them nested under the agent run.
-                tracing.AddNpgsql();
+                tracing.AddSource("MySqlConnector");
                 tracing.AddOtlpExporter(opts => opts.Endpoint = endpoint);
             })
             .WithMetrics(metrics =>

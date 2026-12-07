@@ -23,15 +23,15 @@ namespace ECommerceAgents.Mcp.Tests;
 /// token gate. This file is the seam between them: dispatch through the
 /// protocol layer itself.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class McpProtocolTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private TestServer _server = null!;
     private Guid _productId;
 
-    public McpProtocolTests(PostgresFixture pg) => _pg = pg;
+    public McpProtocolTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -137,15 +137,12 @@ public sealed class McpProtocolTests : IAsyncLifetime
     private async Task<Guid> SeedAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        var productId = await Dapper.SqlMapper.ExecuteScalarAsync<Guid>(
-            conn,
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Protocol Test Headphones', 'Sample', 'Electronics', 'X', 150)
-              RETURNING id"
+        var productId = await conn.InsertAsync(
+            @"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Protocol Test Headphones', 'Sample', 'Electronics', 'X', 150)", new { }
         );
-        var warehouseEast = await Dapper.SqlMapper.ExecuteScalarAsync<Guid>(
-            conn,
-            "INSERT INTO warehouses (name, location, region) VALUES ('East', 'Richmond, VA', 'east') RETURNING id"
+        var warehouseEast = await conn.InsertAsync(
+            "INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'East', 'Richmond, VA', 'east')", new { }
         );
         await Dapper.SqlMapper.ExecuteAsync(
             conn,
@@ -159,10 +156,9 @@ public sealed class McpProtocolTests : IAsyncLifetime
 
 internal static class TestCleanupExtensions
 {
-    public static Task ExecuteAsync_Truncate(this Npgsql.NpgsqlConnection conn) =>
+    public static Task ExecuteAsync_Truncate(this MySqlConnector.MySqlConnection conn) =>
         Dapper.SqlMapper.ExecuteAsync(
             conn,
-            @"TRUNCATE shipping_rates, carriers, warehouse_inventory,
-                       warehouses, products RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE shipping_rates; TRUNCATE TABLE carriers; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE products; SET FOREIGN_KEY_CHECKS=1"
         );
 }

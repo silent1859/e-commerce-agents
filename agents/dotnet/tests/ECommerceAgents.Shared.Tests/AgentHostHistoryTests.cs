@@ -19,19 +19,19 @@ namespace ECommerceAgents.Shared.Tests;
 /// <see cref="HistoryRehydrator.RehydrateAsync"/> via the session id when
 /// nothing was forwarded — mirrors Python's <c>agent_host.py</c> exactly.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class AgentHostHistoryTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
 
-    public AgentHostHistoryTests(PostgresFixture pg) => _pg = pg;
+    public AgentHostHistoryTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
         _pool = new DatabasePool(new AgentSettings { DatabaseUrl = _pg.ConnectionString });
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE messages, conversations, users RESTART IDENTITY CASCADE");
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1");
     }
 
     public async Task DisposeAsync() => await _pool.DisposeAsync();
@@ -76,7 +76,7 @@ public sealed class AgentHostHistoryTests : IAsyncLifetime
         var services = BuildServices(chatClient);
 
         // No history passed to Scope — CurrentHistory is empty, so the helper
-        // must fall back to rehydrating from Postgres via the session id.
+        // must fall back to rehydrating from MySql via the session id.
         using var scope = RequestContext.Scope("rehydrate@example.com", "customer", conversationId.ToString());
 
         var result = await AgentHost.RunAgentWithHistoryAsync(services, "new message");
@@ -149,11 +149,8 @@ public sealed class AgentHostHistoryTests : IAsyncLifetime
     private async Task<Guid> SeedConversationWithHistoryAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        var userId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO users (email, password_hash, name, role) VALUES ('rehydrate@example.com', 'x', 'R', 'customer') RETURNING id"
-        );
-        var conversationId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO conversations (user_id, title) VALUES (@uid, 'test') RETURNING id",
+        var userId = await conn.InsertAsync("INSERT INTO users (id, email, password_hash, name, role) VALUES (@insertId, 'rehydrate@example.com', 'x', 'R', 'customer')", new { });
+        var conversationId = await conn.InsertAsync("INSERT INTO conversations (id, user_id, title) VALUES (@insertId, @uid, 'test')",
             new { uid = userId }
         );
         await conn.ExecuteAsync(

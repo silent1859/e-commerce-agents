@@ -120,7 +120,7 @@ public sealed class StockLookupTools(DatabasePool pool)
         {
             warehouse = (string)r.warehouse,
             expected_quantity = (int)r.expected_quantity,
-            // restock_schedule.expected_date is a DATE, which Npgsql maps to
+            // restock_schedule.expected_date is a DATE, which MySqlConnector maps to
             // DateOnly rather than DateTime — casting straight to DateTime
             // throws at runtime, and only a real-database test catches it.
             expected_date = FormatDate(r.expected_date),

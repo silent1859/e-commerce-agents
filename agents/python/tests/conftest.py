@@ -2,13 +2,13 @@
 Shared pytest fixtures for every agents/ test module.
 
 Policy:
-- Never mock the database. Tests that touch DB use the `postgres_pool` fixture
+- Never mock the database. Tests that touch DB use the `mysql_pool` fixture
   which provisions a real Postgres container via testcontainers.
 - Never mock Redis either, for the same reason — tests that touch it use the
   `redis_client` fixture (a real container via testcontainers).
 - Never call a real LLM. Tests use the `fake_chat_client` fixture.
 - Session-scoped containers so the test suite is fast; per-test clean slate
-  via the `clean_db`/`redis_client` fixtures (truncate/flush between tests,
+  via the `clean_db`/`redis_client` fixtures (delete/flush between tests,
   keep the container itself running for the whole session).
 """
 
@@ -20,18 +20,18 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 import redis.asyncio as redis_asyncio
-from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.mysql import MySqlContainer
 from testcontainers.community.redis import RedisContainer
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Existing tests pin reference MAF contracts; test_langgraph_runtime explicitly
 # selects LangGraph and exercises its real graphs without provider requests.
 os.environ.setdefault("AGENT_FRAMEWORK", "maf")
-INIT_SQL = REPO_ROOT / "docker" / "postgres" / "init.sql"
+INIT_SQL = REPO_ROOT / "docker" / "mysql" / "init.sql"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -66,9 +66,9 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture(scope="session")
-def postgres_container() -> Generator[PostgresContainer, None, None]:
+def mysql_container() -> Generator[MySqlContainer, None, None]:
     """One Postgres container per test session — fast and isolated."""
-    container = PostgresContainer("pgvector/pgvector:pg16", dbname="ecommerce_test")
+    container = MySqlContainer("mysql:8.4", dbname="ecommerce_test", seed=str(INIT_SQL.parent))
     container.start()
     try:
         yield container
@@ -77,30 +77,16 @@ def postgres_container() -> Generator[PostgresContainer, None, None]:
 
 
 @pytest.fixture(scope="session")
-def database_url(postgres_container: PostgresContainer) -> str:
-    url = postgres_container.get_connection_url()
-    # testcontainers returns a psycopg driver URL; asyncpg wants plain postgresql://
-    return url.replace("postgresql+psycopg2://", "postgresql://")
-
-
-@pytest_asyncio.fixture(scope="session")
-async def _schema_applied(database_url: str) -> None:
-    """Apply the production schema from docker/postgres/init.sql once per session."""
-    sql = INIT_SQL.read_text(encoding="utf-8")
-    conn = await asyncpg.connect(database_url)
-    try:
-        await conn.execute(sql)
-    finally:
-        await conn.close()
+def database_url(mysql_container: MySqlContainer) -> str:
+    return mysql_container.get_connection_url()
 
 
 @pytest_asyncio.fixture
-async def postgres_pool(
+async def mysql_pool(
     database_url: str,
-    _schema_applied: None,
-) -> AsyncGenerator[asyncpg.Pool, None]:
+) -> AsyncGenerator[ecommerce_db.Pool, None]:
     """Asyncpg pool against the shared test container."""
-    pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+    pool = await ecommerce_db.create_pool(database_url, min_size=1, max_size=5)
     try:
         yield pool
     finally:
@@ -108,42 +94,41 @@ async def postgres_pool(
 
 
 @pytest_asyncio.fixture
-async def clean_db(postgres_pool: asyncpg.Pool) -> AsyncGenerator[asyncpg.Pool, None]:
-    """Truncate all data tables before the test; schema stays. Use when the test mutates DB."""
-    async with postgres_pool.acquire() as conn:
+async def clean_db(mysql_pool: ecommerce_db.Pool) -> AsyncGenerator[ecommerce_db.Pool, None]:
+    """Clear all data tables before the test; schema stays. Use when the test mutates DB."""
+    async with mysql_pool.acquire() as conn:
         tables = await conn.fetch(
-            """
-            SELECT tablename FROM pg_tables
-            WHERE schemaname = 'public'
-              AND tablename NOT LIKE 'pg_%'
-            """
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()"
         )
-        if tables:
-            names = ", ".join(f'"{row["tablename"]}"' for row in tables)
-            await conn.execute(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE")
-    yield postgres_pool
+        await conn.execute("SET FOREIGN_KEY_CHECKS=0")
+        try:
+            for row in tables:
+                await conn.execute(f"DELETE FROM `{row['TABLE_NAME']}`")
+        finally:
+            await conn.execute("SET FOREIGN_KEY_CHECKS=1")
+    yield mysql_pool
 
 
 @pytest_asyncio.fixture
 async def langgraph_checkpoint_db(
-    postgres_pool: asyncpg.Pool,
+    mysql_pool: ecommerce_db.Pool,
     monkeypatch: pytest.MonkeyPatch,
-) -> AsyncGenerator[asyncpg.Pool, None]:
-    """Real isolated checkpoint schema, sharing the app's real asyncpg pool."""
+) -> AsyncGenerator[ecommerce_db.Pool, None]:
+    """Real isolated checkpoint schema, sharing the app's real MySQL pool."""
     from shared import db
     from shared.config import settings
     from shared.langgraph_checkpoints import release_langgraph_savers
 
     schema = "test_langgraph_" + uuid4().hex
     monkeypatch.setattr(settings, "LANGGRAPH_CHECKPOINT_SCHEMA", schema)
-    monkeypatch.setattr(db, "_pool", postgres_pool)
+    monkeypatch.setattr(db, "_pool", mysql_pool)
     try:
-        yield postgres_pool
+        yield mysql_pool
     finally:
-        release_langgraph_savers(postgres_pool)
+        release_langgraph_savers(mysql_pool)
         # Only the freshly generated schema in the testcontainer is removed.
         assert schema.startswith("test_langgraph_") and schema.removeprefix("test_langgraph_").isalnum()
-        await postgres_pool.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await mysql_pool.execute(f"DROP TABLE IF EXISTS `{schema}_writes`, `{schema}_checkpoints`")
 
 
 # ─────────────────────── Redis fixture ───────────────────────────
@@ -151,7 +136,7 @@ async def langgraph_checkpoint_db(
 
 @pytest.fixture(scope="session")
 def redis_container() -> Generator[RedisContainer, None, None]:
-    """One Redis container per test session, mirroring postgres_container."""
+    """One Redis container per test session, mirroring mysql_container."""
     container = RedisContainer("redis:7-alpine")
     container.start()
     try:
@@ -227,7 +212,7 @@ def sample_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         "JWT_SECRET": "test-secret-" + "0" * 48,
         "AGENT_SHARED_SECRET": "test-agent-secret",
         "OTEL_ENABLED": "false",
-        "DATABASE_URL": os.environ.get("DATABASE_URL", "postgresql://test:test@localhost/test"),
+        "DATABASE_URL": os.environ.get("DATABASE_URL", "mysql://test:test@localhost/test"),
     }
     for k, v in env.items():
         monkeypatch.setenv(k, v)

@@ -48,7 +48,7 @@ public sealed class ProductLookupTools(DatabasePool pool)
         // word — the same word-splitting search_products uses, so "Sony
         // headphones" still finds "Sony WH-1000XM5".
         var exact = await conn.QueryFirstOrDefaultAsync<ProductRow>(
-            "SELECT id, name FROM products WHERE is_active = TRUE AND name ILIKE @name LIMIT 1",
+            "SELECT id, name FROM products WHERE is_active = TRUE AND LOWER(name) LIKE LOWER(@name) LIMIT 1",
             new { name }
         );
         if (exact is not null)
@@ -66,7 +66,7 @@ public sealed class ProductLookupTools(DatabasePool pool)
             return new { found = false, message = $"No product matching '{name}'" };
         }
 
-        var conditions = string.Join(" AND ", words.Select((_, i) => $"name ILIKE @w{i}"));
+        var conditions = string.Join(" AND ", words.Select((_, i) => $"LOWER(name) LIKE LOWER(@w{i})"));
         var args = new DynamicParameters();
         for (var i = 0; i < words.Count; i++)
         {

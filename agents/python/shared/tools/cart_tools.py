@@ -15,13 +15,11 @@ from shared.db import get_pool
 
 async def _get_or_create_cart(conn, user_id: str) -> str:
     """Get existing cart or create new one. Returns cart_id."""
-    cart = await conn.fetchrow("SELECT id FROM carts WHERE user_id = $1", user_id)
-    if cart:
-        return str(cart["id"])
-    row = await conn.fetchrow(
-        "INSERT INTO carts (user_id) VALUES ($1) RETURNING id", user_id
+    await conn.execute(
+        "INSERT INTO carts (user_id) VALUES ($1) ON DUPLICATE KEY UPDATE id=id", user_id
     )
-    return str(row["id"])
+    return str(await conn.fetchval("SELECT id FROM carts WHERE user_id = $1", user_id))
+
 
 
 async def _resolve_product(conn, product_id: str) -> dict | None:
@@ -49,8 +47,8 @@ async def _resolve_product(conn, product_id: str) -> dict | None:
     rows = await conn.fetch(
         """SELECT id, name, price, is_active
              FROM products
-            WHERE name ILIKE $1 OR name ILIKE $2
-            ORDER BY (name ILIKE $1) DESC, name ASC
+            WHERE LOWER(name) LIKE LOWER($1) OR LOWER(name) LIKE LOWER($2)
+            ORDER BY (LOWER(name) LIKE LOWER($1)) DESC, name ASC
             LIMIT 5""",
         product_id,
         f"%{product_id}%",
@@ -100,22 +98,24 @@ async def add_to_cart(
         resolved_product_id = product["id"]
         cart_id = await _get_or_create_cart(conn, user["id"])
 
-        # Upsert: insert or add to existing quantity
-        row = await conn.fetchrow(
-            """INSERT INTO cart_items (cart_id, product_id, quantity)
-               VALUES ($1, $2, $3)
-               ON CONFLICT (cart_id, product_id)
-               DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity
-               RETURNING quantity""",
-            uuid.UUID(cart_id), resolved_product_id, quantity,
-        )
+        async with conn.transaction():
+            await conn.execute(
+                """INSERT INTO cart_items (cart_id, product_id, quantity)
+                   VALUES ($1, $2, $3)
+                   ON DUPLICATE KEY UPDATE quantity = cart_items.quantity + $3""",
+                cart_id, resolved_product_id, quantity,
+            )
+            quantity_in_cart = await conn.fetchval(
+                "SELECT quantity FROM cart_items WHERE cart_id = $1 AND product_id = $2",
+                cart_id, resolved_product_id,
+            )
 
         return {
             "product_id": str(resolved_product_id),
             "product_name": product["name"],
             "price": float(product["price"]),
-            "quantity_in_cart": row["quantity"],
-            "message": f"Added {quantity} x '{product['name']}' to cart (total in cart: {row['quantity']}).",
+            "quantity_in_cart": quantity_in_cart,
+            "message": f"Added {quantity} x '{product['name']}' to cart (total in cart: {quantity_in_cart}).",
         }
 
 
@@ -173,7 +173,7 @@ async def get_cart() -> dict:
         total = max(subtotal - discount, 0.0)
         item_count = sum(i["quantity"] for i in item_list)
 
-        # Parse JSONB addresses (asyncpg returns them as dicts or None)
+        # Parse JSON addresses (MySQL returns them as dicts or None)
         shipping_address = cart["shipping_address"]
         billing_address = cart["billing_address"]
         if isinstance(shipping_address, str):
@@ -221,11 +221,8 @@ async def remove_from_cart(
             names = [f"{m['name']}" for m in product["matches"]]
             return {"error": f"Multiple products match '{product_id}': {'; '.join(names)}. Please be more specific."}
 
-        deleted = await conn.fetchrow(
-            """DELETE FROM cart_items ci
-               USING products p
-               WHERE ci.cart_id = $1 AND ci.product_id = $2 AND p.id = ci.product_id
-               RETURNING p.name""",
+        deleted = await conn.execute(
+            "DELETE FROM cart_items WHERE cart_id = $1 AND product_id = $2",
             cart["id"], product["id"],
         )
         if not deleted:
@@ -233,8 +230,8 @@ async def remove_from_cart(
 
         return {
             "product_id": str(product["id"]),
-            "product_name": deleted["name"],
-            "message": f"Removed '{deleted['name']}' from cart.",
+            "product_name": product["name"],
+            "message": f"Removed '{product['name']}' from cart.",
         }
 
 
@@ -268,29 +265,22 @@ async def update_cart_quantity(
 
         # If quantity <= 0, remove the item
         if quantity <= 0:
-            deleted = await conn.fetchrow(
-                """DELETE FROM cart_items ci
-                   USING products p
-                   WHERE ci.cart_id = $1 AND ci.product_id = $2 AND p.id = ci.product_id
-                   RETURNING p.name""",
+            deleted = await conn.execute(
+                "DELETE FROM cart_items WHERE cart_id = $1 AND product_id = $2",
                 cart["id"], resolved_pid,
             )
             if not deleted:
                 return {"error": f"Product '{product['name']}' not found in cart"}
             return {
                 "product_id": str(resolved_pid),
-                "product_name": deleted["name"],
+                "product_name": product["name"],
                 "quantity": 0,
-                "message": f"Removed '{deleted['name']}' from cart.",
+                "message": f"Removed '{product['name']}' from cart.",
             }
 
         # Update quantity
-        updated = await conn.fetchrow(
-            """UPDATE cart_items ci
-               SET quantity = $3
-               FROM products p
-               WHERE ci.cart_id = $1 AND ci.product_id = $2 AND p.id = ci.product_id
-               RETURNING p.name, p.price, ci.quantity""",
+        updated = await conn.execute(
+            "UPDATE cart_items SET quantity = $3 WHERE cart_id = $1 AND product_id = $2",
             cart["id"], resolved_pid, quantity,
         )
         if not updated:
@@ -298,11 +288,11 @@ async def update_cart_quantity(
 
         return {
             "product_id": str(resolved_pid),
-            "product_name": updated["name"],
-            "price": float(updated["price"]),
-            "quantity": updated["quantity"],
-            "subtotal": round(float(updated["price"]) * updated["quantity"], 2),
-            "message": f"Updated '{updated['name']}' quantity to {updated['quantity']}.",
+            "product_name": product["name"],
+            "price": float(product["price"]),
+            "quantity": quantity,
+            "subtotal": round(float(product["price"]) * quantity, 2),
+            "message": f"Updated '{product['name']}' quantity to {quantity}.",
         }
 
 
@@ -476,7 +466,7 @@ async def apply_coupon_to_cart(
 
         # Check expiry
         is_expired = await conn.fetchval(
-            "SELECT CASE WHEN $1::timestamptz IS NOT NULL AND $1::timestamptz < NOW() THEN TRUE ELSE FALSE END",
+            "SELECT CASE WHEN $1 IS NOT NULL AND $1 < NOW() THEN TRUE ELSE FALSE END",
             coupon["valid_until"],
         )
         if is_expired:
@@ -484,7 +474,7 @@ async def apply_coupon_to_cart(
 
         # Check not before valid_from
         is_before_start = await conn.fetchval(
-            "SELECT CASE WHEN $1::timestamptz > NOW() THEN TRUE ELSE FALSE END",
+            "SELECT CASE WHEN $1 > NOW() THEN TRUE ELSE FALSE END",
             coupon["valid_from"],
         )
         if is_before_start:

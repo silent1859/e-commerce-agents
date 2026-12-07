@@ -24,18 +24,18 @@ namespace ECommerceAgents.Orchestrator.Tests;
 /// <c>conversations</c>/<c>messages</c> at all, so <c>GET /api/conversations</c>
 /// was permanently empty and the response shape omitted <c>conversation_id</c>/
 /// <c>agents_involved</c> that the frontend's TS types require as non-optional.
-/// Uses a real Postgres testcontainer (via <see cref="LocalPostgresCollection"/>,
+/// Uses a real MySql testcontainer (via <see cref="LocalMySqlCollection"/>,
 /// already defined in <see cref="OrchestratorRouteTests"/>) and a
 /// <see cref="FakeChatClient"/>-backed <c>AIAgent</c> — no real LLM call.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class ChatRoutesTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string Email = "chatroutes@example.com";
 
-    public ChatRoutesTests(PostgresFixture pg) => _pg = pg;
+    public ChatRoutesTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -44,10 +44,7 @@ public sealed class ChatRoutesTests : IAsyncLifetime
 
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       messages, conversations, warehouse_inventory,
-                       warehouses, reviews, products, users, usage_logs
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; TRUNCATE TABLE usage_logs; SET FOREIGN_KEY_CHECKS=1"
         );
         await conn.ExecuteAsync(
             "INSERT INTO users (email, password_hash, name, role) VALUES (@email, 'x', 'Chat Tester', 'customer')",
@@ -561,9 +558,8 @@ public sealed class ChatRoutesTests : IAsyncLifetime
     private async Task<Guid> SeedProductAsync(decimal price = 100.00m)
     {
         await using var conn = await _pool.OpenAsync();
-        return await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Grounded Product', 'd', 'Electronics', 'Acme', @price) RETURNING id",
+        return await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Grounded Product', 'd', 'Electronics', 'Acme', @price)",
             new { price }
         );
     }

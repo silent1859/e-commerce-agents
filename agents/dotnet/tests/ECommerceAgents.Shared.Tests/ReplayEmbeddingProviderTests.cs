@@ -64,7 +64,7 @@ public sealed class ReplayEmbeddingProviderTests
     [Fact]
     public void EveryVectorIsUnitLength_IncludingDegenerateInput()
     {
-        // A zero vector leaves cosine distance undefined and pgvector orders on NaN.
+        // A zero vector leaves cosine distance undefined and dense retrieval orders on NaN.
         foreach (var text in new[] { "headphones", "", "!!!  ---  ???" })
         {
             Math.Sqrt(ReplayEmbeddingProvider.Embed(text).Sum(v => v * v)).Should().BeApproximately(1.0, 1e-9);

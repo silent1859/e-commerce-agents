@@ -1,7 +1,7 @@
 """Issue #9 — a follow-up question about something just discussed must
 still see it in rehydrated history.
 
-`PostgresSessionHistoryProvider.get_messages()` (shared/session.py) and
+`MySqlSessionHistoryProvider.get_messages()` (shared/session.py) and
 `_rehydrate_history_from_session()` (shared/agent_host.py) both capped
 history with ``ORDER BY created_at ASC LIMIT $2`` directly on the base
 table — for any conversation longer than the limit, that returns the
@@ -23,7 +23,7 @@ import pytest
 
 from shared.agent_host import _rehydrate_history_from_session
 from shared.context import current_user_email
-from shared.session import PostgresSessionHistoryProvider
+from shared.session import MySqlSessionHistoryProvider
 
 
 async def _seed_conversation(clean_db, *, total_messages: int) -> tuple[str, str]:
@@ -35,8 +35,9 @@ async def _seed_conversation(clean_db, *, total_messages: int) -> tuple[str, str
         f"recency-{user_id}@example.com",
     )
     email = f"recency-{user_id}@example.com"
-    conv_row = await clean_db.fetchrow(
-        "INSERT INTO conversations (user_id, title) VALUES ($1, 'test') RETURNING id",
+    conv_row = await clean_db.insert_and_fetch(
+        "INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 'test')",
+        "SELECT id FROM conversations WHERE id = $1",
         user_id,
     )
     conversation_id = str(conv_row["id"])
@@ -56,7 +57,7 @@ async def _seed_conversation(clean_db, *, total_messages: int) -> tuple[str, str
 async def test_postgres_history_provider_keeps_most_recent_messages_when_over_limit(clean_db) -> None:
     conversation_id, _ = await _seed_conversation(clean_db, total_messages=10)
 
-    provider = PostgresSessionHistoryProvider(clean_db, max_history=4)
+    provider = MySqlSessionHistoryProvider(clean_db, max_history=4)
     messages = await provider.get_messages(conversation_id)
 
     texts = [m.text for m in messages]

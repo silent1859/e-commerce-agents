@@ -13,7 +13,7 @@ The middleware uses the ``HITL_ENABLED`` config flag. When disabled it is a
 no-op and all tools execute normally (default-off).
 
 DB setup:
-    The ``hitl_requests`` table is in docker/postgres/init.sql.
+    The ``hitl_requests`` table is in docker/mysql/init.sql.
     For existing deployments, run the CREATE TABLE statement directly or
     `./scripts/dev.sh --clean` to reinitialise.
 """
@@ -140,7 +140,7 @@ class HITLFunctionMiddleware(FunctionMiddleware):
 
 
 def _decode_jsonb(value: Any) -> dict | None:
-    """asyncpg returns JSONB columns as raw JSON text by default (no codec
+    """MySQL returns JSON columns as raw JSON text by default (no codec
     registered on this pool) — decode explicitly rather than ``dict(value)``,
     which silently "succeeds" on iterating a string's characters and raises
     a confusing ``ValueError`` instead of a clear decode error. Mirrors the
@@ -179,11 +179,11 @@ async def _create_hitl_request(
 ) -> UUID:
     from shared.db import get_pool
     pool = get_pool()
-    row = await pool.fetchrow(
+    row = await pool.insert_and_fetch(
         """INSERT INTO tool_approval_requests
-               (user_email, session_id, agent_name, tool_name, tool_input)
-           VALUES ($1, $2, $3, $4, $5::jsonb)
-           RETURNING id""",
+               (id, user_email, session_id, agent_name, tool_name, tool_input)
+           VALUES ($1, $2, $3, $4, $5, $6)""",
+        "SELECT id FROM tool_approval_requests WHERE id = $1",
         user_email,
         session_id,
         agent_name,
@@ -267,13 +267,14 @@ async def claim_hitl_request(request_id: str) -> dict | None:
     """
     from shared.db import get_pool
     pool = get_pool()
-    row = await pool.fetchrow(
-        """UPDATE tool_approval_requests
-           SET status = 'processing'
-           WHERE id = $1 AND status = 'pending'
-           RETURNING id, user_email, agent_name, tool_name, tool_input""",
-        request_id,
-    )
+    async with pool.acquire() as conn, conn.transaction():
+        updated = await conn.execute(
+            """UPDATE tool_approval_requests
+               SET status = 'processing'
+               WHERE id = $1 AND status = 'pending'""",
+            request_id,
+        )
+        row = await conn.fetchrow("SELECT id, user_email, agent_name, tool_name, tool_input FROM tool_approval_requests WHERE id = $1", request_id) if updated else None
     if row is None:
         return None
     return {
@@ -306,7 +307,7 @@ async def resolve_hitl_request(
     result = await pool.execute(
         """UPDATE tool_approval_requests
            SET status = $1, admin_note = $2, approved_by = $3,
-               execution_result = $4::jsonb, resolved_at = NOW()
+               execution_result = $4, resolved_at = NOW()
            WHERE id = $5 AND status IN ('pending', 'processing')""",
         final_status,
         note,
@@ -314,7 +315,7 @@ async def resolve_hitl_request(
         json.dumps(execution_result) if execution_result else None,
         request_id,
     )
-    return result.endswith("1")  # "UPDATE 1" → updated
+    return result == 1
 
 
 # ─────────────────────── Action executor ────────────────────────────────────
@@ -346,16 +347,16 @@ async def execute_approved_action(
 
     if tool_name == "cancel_order":
         order_id = tool_input.get("order_id", "")
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
+        async with pool.acquire() as conn, conn.transaction():
+            updated = await conn.execute(
                 """UPDATE orders SET status = 'cancelled', updated_at = NOW()
                    WHERE id = $1
                      AND user_id = (SELECT id FROM users WHERE email = $2)
-                     AND status IN ('placed', 'confirmed')
-                   RETURNING id, status, total""",
+                     AND status IN ('placed', 'confirmed')""",
                 order_id,
                 user_email,
             )
+            row = await conn.fetchrow("SELECT id, status, total FROM orders WHERE id = $1", order_id) if updated else None
         if row:
             return {
                 "success": True,
@@ -379,16 +380,16 @@ async def execute_approved_action(
         # e.g. two different HITL requests for the same return) reports
         # "already refunded" instead of a second success.
         return_id = tool_input.get("return_id", "")
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
+        async with pool.acquire() as conn, conn.transaction():
+            updated = await conn.execute(
                 """UPDATE returns SET status = 'refunded', resolved_at = NOW()
                    WHERE id = $1
                      AND user_id = (SELECT id FROM users WHERE email = $2)
-                     AND status NOT IN ('refunded', 'denied')
-                   RETURNING id, order_id, refund_method, refund_amount""",
+                     AND status NOT IN ('refunded', 'denied')""",
                 return_id,
                 user_email,
             )
+            row = await conn.fetchrow("SELECT id, order_id, refund_method, refund_amount FROM returns WHERE id = $1", return_id) if updated else None
         if row:
             amount = float(row["refund_amount"]) if row["refund_amount"] else 0.0
             method = row["refund_method"] or "original_payment"
@@ -410,14 +411,14 @@ async def execute_approved_action(
             # otherwise has no status/uniqueness guard at all, unlike
             # cancel_order's WHERE ... status IN (...) or process_refund's
             # WHERE ... status NOT IN (...) above).
-            row = await conn.fetchrow(
-                """INSERT INTO returns (order_id, user_id, reason, status, refund_method)
-                   SELECT o.id, o.user_id, $3, 'approved', 'original_payment'
+            row = await conn.insert_and_fetch(
+                """INSERT INTO returns (id, order_id, user_id, reason, status, refund_method)
+                   SELECT $1, o.id, o.user_id, $4, 'approved', 'original_payment'
                    FROM orders o
                    JOIN users u ON o.user_id = u.id
-                   WHERE o.id = $1 AND u.email = $2
-                     AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id)
-                   RETURNING id""",
+                   WHERE o.id = $2 AND u.email = $3
+                     AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id)""",
+                "SELECT id FROM returns WHERE id = $1",
                 order_id,
                 user_email,
                 reason,
@@ -446,7 +447,7 @@ async def execute_approved_action(
         import json as _json
         async with pool.acquire() as conn:
             result = await conn.execute(
-                """UPDATE orders SET shipping_address = $3::jsonb, updated_at = NOW()
+                """UPDATE orders SET shipping_address = $3, updated_at = NOW()
                    WHERE id = $1
                      AND user_id = (SELECT id FROM users WHERE email = $2)
                      AND status NOT IN ('shipped', 'delivered', 'cancelled')""",
@@ -454,7 +455,7 @@ async def execute_approved_action(
                 user_email,
                 _json.dumps(new_address),
             )
-        if result.endswith("1"):
+        if result == 1:
             return {"success": True, "order_id": order_id, "message": "Shipping address updated."}
         return {"success": False, "message": "Order not found or already shipped."}
 

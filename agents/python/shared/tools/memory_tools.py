@@ -28,9 +28,9 @@ async def store_memory(
         if not user:
             return {"error": "User not found"}
 
-        memory_id = await conn.fetchval(
-            """INSERT INTO agent_memories (user_id, category, content, importance)
-               VALUES ($1, $2, $3, $4) RETURNING id""",
+        memory_id = await conn.insert(
+            """INSERT INTO agent_memories (id, user_id, category, content, importance)
+               VALUES ($1, $2, $3, $4, $5)""",
             user["id"], category, content, min(max(importance, 1), 10),
         )
         return {"stored": True, "memory_id": str(memory_id), "category": category}

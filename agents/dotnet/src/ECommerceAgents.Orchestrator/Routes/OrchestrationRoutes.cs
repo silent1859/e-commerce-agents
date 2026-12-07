@@ -92,16 +92,22 @@ public static class OrchestrationRoutes
         var isAdmin = string.Equals(RequestContext.CurrentUserRole, "admin", StringComparison.OrdinalIgnoreCase);
         await using var conn = await pool.OpenAsync();
 
-        var claimed = await conn.QueryFirstOrDefaultAsync(
-            @"UPDATE hitl_requests SET status = 'processing'
-               WHERE id = (
-                     SELECT id FROM hitl_requests
-                      WHERE workflow_run_id = @runGuid AND status = 'pending'
-                        AND (@isAdmin OR user_email = @email)
-                      ORDER BY created_at DESC LIMIT 1)
-                 AND status = 'pending'
-           RETURNING id, kind, request_id, checkpoint_id, payload",
-            new { runGuid, email, isAdmin });
+        dynamic? claimed;
+        await using (var claimTransaction = await conn.BeginTransactionAsync())
+        {
+            claimed = await conn.QueryFirstOrDefaultAsync(
+                @"SELECT id, kind, request_id, checkpoint_id, payload FROM hitl_requests
+                  WHERE workflow_run_id = @runGuid AND status = 'pending'
+                    AND (@isAdmin OR user_email = @email)
+                  ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+                new { runGuid, email, isAdmin }, claimTransaction);
+            if (claimed is not null)
+            {
+                await conn.ExecuteAsync("UPDATE hitl_requests SET status = 'processing' WHERE id = @id",
+                    new { id = (Guid)claimed.id }, claimTransaction);
+            }
+            await claimTransaction.CommitAsync();
+        }
 
         if (claimed is null)
         {
@@ -159,7 +165,7 @@ public static class OrchestrationRoutes
 
             await conn.ExecuteAsync(
                 @"UPDATE hitl_requests
-                     SET status = @status, responded_at = NOW(), response = @response::jsonb
+                     SET status = @status, responded_at = NOW(), response = @response
                    WHERE id = @claimId AND status = 'processing'",
                 new
                 {
@@ -246,7 +252,7 @@ public static class OrchestrationRoutes
     /// modes on one prompt in isolation rather than as a turn in an ongoing
     /// chat.
     ///
-    /// Sequential on purpose. The modes share one Postgres pool and the same
+    /// Sequential on purpose. The modes share one MySql pool and the same
     /// specialist services, so running them concurrently would have them
     /// contend for the same resources and produce muddier latency numbers, not
     /// faster or more meaningful ones. A mode that throws is reported with its

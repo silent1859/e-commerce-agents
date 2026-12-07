@@ -1,5 +1,5 @@
 using Dapper;
-using Npgsql;
+using MySqlConnector;
 
 namespace ECommerceAgents.Orchestrator.Routes;
 
@@ -14,7 +14,7 @@ namespace ECommerceAgents.Orchestrator.Routes;
 /// </summary>
 internal static class UsageLogSteps
 {
-    public static async Task<List<object>> FetchAsync(NpgsqlConnection conn, Guid usageLogId)
+    public static async Task<List<object>> FetchAsync(MySqlConnection conn, Guid usageLogId)
     {
         return (await conn.QueryAsync(
             @"SELECT step_index, tool_name, tool_input, tool_output, status, duration_ms

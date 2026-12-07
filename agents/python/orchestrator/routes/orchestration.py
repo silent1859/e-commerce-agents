@@ -91,7 +91,7 @@ async def compare_modes(body: CompareRequest, user: dict[str, Any] = Depends(req
     Standalone — no conversation, no persisted history (``RunContext(history=[])``
     for every mode) — this compares modes on one prompt in isolation, not a
     turn inside an ongoing chat. Runs sequentially: modes share the same
-    Postgres pool and specialist services, so running them concurrently
+    MySQL pool and specialist services, so running them concurrently
     would contend for the same resources and produce muddier latency
     numbers, not faster or more meaningful ones. A mode that raises doesn't
     abort the whole comparison — it's reported with its own ``error`` field
@@ -215,7 +215,7 @@ async def resume_run(run_id: str, body: ResumeRequest, user: dict[str, Any] = De
     # A pending run keeps its original engine even if the operator changes the
     # default between requests. MAF checkpoints predate this discriminator.
     framework = await pool.fetchval(
-        "SELECT payload->>'framework' FROM workflow_checkpoints WHERE checkpoint_id = $1",
+        "SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.framework')) FROM workflow_checkpoints WHERE checkpoint_id = $1",
         hitl["checkpoint_id"],
     )
     if framework == "langgraph":
@@ -238,7 +238,7 @@ async def resume_run(run_id: str, body: ResumeRequest, user: dict[str, Any] = De
 
     await pool.execute(
         """UPDATE hitl_requests
-           SET status = $1, responded_at = NOW(), response = $2::jsonb
+           SET status = $1, responded_at = NOW(), response = $2
            WHERE id = $3""",
         "approved" if body.approved else "rejected",
         json.dumps({"approved": body.approved}),

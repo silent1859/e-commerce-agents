@@ -63,7 +63,7 @@ builder.Services.AddSingleton<ContextEnricher>();
 builder.Services.AddSingleton<HitlGate>();
 
 // Session history + checkpoint storage. Both factories and their three backends
-// each (memory/file/postgres) existed and were unit-tested while nothing in src/
+// each (memory/file/mysql) existed and were unit-tested while nothing in src/
 // called them, so MAF_SESSION_BACKEND and MAF_CHECKPOINT_BACKEND read from the
 // environment, validated, and then affected nothing (issue #29).
 //

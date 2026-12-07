@@ -46,7 +46,7 @@ interface ChatProductCardProps {
 }
 
 /**
- * Product/order ids are Postgres UUIDs. The LLM composing a card block is
+ * Product/order ids are UUIDs. The LLM composing a card block is
  * instructed to copy the real id from the tool result, but it occasionally
  * fabricates a name-derived slug ("sony-wh1000xm5-001") instead. Those ids
  * 404 against /api/cart/items and /products/[id], which surfaced as an

@@ -1,6 +1,6 @@
 # CI-only coverage config (INI format).
 #
-# The integration/e2e stack (Postgres + Redis + all agents via docker compose,
+# The integration/e2e stack (MySQL + Redis + all agents via docker compose,
 # plus a real OPENAI_API_KEY — the LLM is never mocked) is intentionally NOT run
 # in CI: it is impractical and costly on every push. As a result, modules that
 # can only be exercised through that live stack — agent tool implementations

@@ -82,7 +82,7 @@ public sealed class PricingTools(DatabasePool pool)
             );
         }
 
-        var applicableCategories = row.applicable_categories as string[];
+        var applicableCategories = JsonColumns.StringArray((string?)row.applicable_categories);
         if (applicableCategories is { Length: > 0 } && !string.IsNullOrEmpty(category))
         {
             if (!applicableCategories.Contains(category))
@@ -193,7 +193,7 @@ public sealed class PricingTools(DatabasePool pool)
             var minSpend = c.min_spend is null ? 0m : (decimal)c.min_spend;
             if (minSpend > 0m && originalTotal < minSpend) continue;
 
-            var applicable = c.applicable_categories as string[];
+            var applicable = JsonColumns.StringArray((string?)c.applicable_categories);
             if (applicable is { Length: > 0 } && !categories.Any(cat => applicable.Contains(cat))) continue;
 
             decimal amount;
@@ -388,7 +388,7 @@ public sealed class PricingTools(DatabasePool pool)
             MinSpend: c.min_spend is null ? null : (decimal?)c.min_spend,
             MaxDiscount: c.max_discount is null ? null : (decimal?)c.max_discount,
             ValidUntil: c.valid_until is null ? null : ((DateTime)c.valid_until).ToString("o"),
-            ApplicableCategories: (c.applicable_categories as string[])?.ToList()
+            ApplicableCategories: JsonColumns.StringArray((string?)c.applicable_categories)?.ToList()
         )).ToList();
 
         var promos = (await conn.QueryAsync(
@@ -550,7 +550,7 @@ public sealed class PricingTools(DatabasePool pool)
 
     // ─────────────────────── helpers ──────────────────────────
 
-    /// <summary>Parse Postgres jsonb (returned as string by Npgsql/Dapper) into a dict.</summary>
+    /// <summary>Parse MySql json (returned as string by MySqlConnector/Dapper) into a dict.</summary>
     private static Dictionary<string, object> ParseRules(object? rules)
     {
         if (rules is null) return new();

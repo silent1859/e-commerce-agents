@@ -6,7 +6,7 @@ using ECommerceAgents.Shared.Data;
 using ECommerceAgents.Shared.Guardrails;
 using ECommerceAgents.Shared.Middleware;
 using Microsoft.Extensions.AI;
-using Npgsql;
+using MySqlConnector;
 using System.ComponentModel;
 using System.Text.Json;
 
@@ -81,7 +81,7 @@ public sealed class OrderTools(DatabasePool pool, AgentSettings settings)
             JOIN users u ON o.user_id = u.id
             LEFT JOIN order_items oi ON oi.order_id = o.id
             WHERE u.email = @email
-              AND (@status::text IS NULL OR o.status = @status)
+              AND (@status IS NULL OR o.status = @status)
             GROUP BY o.id, o.status, o.total, o.discount_amount, o.coupon_code,
                      o.shipping_carrier, o.tracking_number, o.created_at
             ORDER BY o.created_at DESC
@@ -427,11 +427,11 @@ public sealed class OrderTools(DatabasePool pool, AgentSettings settings)
         }
 
         var addressJson = JsonSerializer.Serialize(newAddress);
-        // Cast text → jsonb so the column accepts the document.
-        var sql = "UPDATE orders SET shipping_address = @json::jsonb WHERE id = @id";
-        var cmd = new NpgsqlCommand(sql, (NpgsqlConnection)conn, (NpgsqlTransaction)tx);
-        cmd.Parameters.Add(new NpgsqlParameter("@json", addressJson));
-        cmd.Parameters.Add(new NpgsqlParameter("@id", orderGuid));
+        // Cast text → json so the column accepts the document.
+        var sql = "UPDATE orders SET shipping_address = @json WHERE id = @id";
+        var cmd = new MySqlCommand(sql, (MySqlConnection)conn, (MySqlTransaction)tx);
+        cmd.Parameters.Add(new MySqlParameter("@json", addressJson));
+        cmd.Parameters.Add(new MySqlParameter("@id", orderGuid));
         await cmd.ExecuteNonQueryAsync();
         await conn.ExecuteAsync(
             @"INSERT INTO order_status_history (order_id, status, notes)

@@ -44,7 +44,7 @@ const STACK = [
   "Microsoft Agent Framework",
   "A2A 协议",
   "Next.js 16",
-  "PostgreSQL + pgvector",
+  "MySQL 8.4",
   "OpenTelemetry → Aspire",
 ];
 
@@ -123,7 +123,7 @@ export function Landing() {
             { label: "Next.js 前端", sub: "对话与商城", icon: Store },
             { label: "总调度", sub: "通过 A2A 分配任务", icon: Workflow },
             { label: "六个专业智能体", sub: "领域工具", icon: Cpu },
-            { label: "PostgreSQL + Redis", sub: "向量检索与缓存", icon: Database },
+            { label: "MySQL + Redis", sub: "向量检索与缓存", icon: Database },
           ].map((n, i) => (
             <div key={n.label} className="relative">
               <div className="flex h-full flex-col items-center rounded-xl bg-card p-4 text-center ring-1 ring-foreground/10">

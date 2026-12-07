@@ -34,12 +34,11 @@ async def log_agent_usage(
     trace_id = get_current_trace_id()
 
     try:
-        row = await pool.fetchrow(
+        return await pool.insert(
             """INSERT INTO usage_logs
-               (user_id, agent_name, session_id, trace_id, input_summary,
+               (id, user_id, agent_name, session_id, trace_id, input_summary,
                 tokens_in, tokens_out, tool_calls_count, duration_ms, status, error_message)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-               RETURNING id""",
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)""",
             str(user_id) if user_id else None,
             agent_name,
             str(session_id) if session_id else None,
@@ -52,7 +51,6 @@ async def log_agent_usage(
             status,
             error_message,
         )
-        return row["id"] if row else None
     except Exception:
         logger.exception("Failed to log agent usage for %s", agent_name)
         return None
@@ -73,7 +71,7 @@ async def log_execution_step(
         await pool.execute(
             """INSERT INTO agent_execution_steps
                (usage_log_id, step_index, tool_name, tool_input, tool_output, status, duration_ms)
-               VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)""",
+               VALUES ($1, $2, $3, $4, $5, $6, $7)""",
             str(usage_log_id),
             step_index,
             tool_name,
@@ -102,7 +100,7 @@ class UsageTimer:
 
 
 def _safe_json(data: dict | None) -> str | None:
-    """Safely serialize dict to JSON string for asyncpg JSONB."""
+    """Safely serialize dict to JSON string for MySQL JSON."""
     if data is None:
         return None
     import json

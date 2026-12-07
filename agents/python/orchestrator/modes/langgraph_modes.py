@@ -22,26 +22,21 @@ from orchestrator.modes.base import ModeCapabilities, RunContext
 from orchestrator.modes.tool_router import ToolRouterMode
 from shared.config import settings
 from shared.context import current_session_id, current_user_email, current_user_role
-from shared.langgraph_checkpoints import AsyncpgCheckpointSaver, get_langgraph_saver
+from shared.langgraph_checkpoints import MySqlCheckpointSaver, get_langgraph_saver
 
 
 @asynccontextmanager
 async def resume_lock(thread_id: str) -> AsyncIterator[None]:
-    """Serialize approvals across HTTP workers with a Postgres advisory lock."""
+    """Serialize approvals across HTTP workers with a MySQL named lock."""
     from shared.db import get_pool
 
     pool = get_pool()
-    async with pool.acquire() as conn:
-        key = f"langgraph-resume:{thread_id}"
-        await conn.execute("SELECT pg_advisory_lock(hashtextextended($1, 0))", key)
-        try:
-            yield
-        finally:
-            await conn.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", key)
+    async with pool.acquire() as conn, conn.named_lock(f"langgraph-resume:{thread_id}"):
+        yield
 
 
 @asynccontextmanager
-async def checkpoint_store() -> AsyncIterator[AsyncpgCheckpointSaver]:
+async def checkpoint_store() -> AsyncIterator[MySqlCheckpointSaver]:
     yield await get_langgraph_saver()
 
 
@@ -52,10 +47,10 @@ async def _mirror_checkpoint(checkpoint_id: str, thread_id: str, name: str) -> N
     pool = get_pool()
     await pool.execute(
         """INSERT INTO workflow_checkpoints (checkpoint_id, workflow_name, payload, session_id)
-           VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT (checkpoint_id) DO NOTHING""",
+           VALUES ($1, $2, $3, $4) ON DUPLICATE KEY UPDATE checkpoint_id=checkpoint_id""",
         checkpoint_id,
         name,
-        json.dumps({"framework": "langgraph", "thread_id": thread_id, "storage": "postgres"}),
+        json.dumps({"framework": "langgraph", "thread_id": thread_id, "storage": "mysql"}),
         thread_id,
     )
 

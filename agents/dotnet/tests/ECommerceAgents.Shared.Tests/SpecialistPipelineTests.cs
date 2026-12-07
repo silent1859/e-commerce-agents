@@ -36,7 +36,7 @@ public sealed class SpecialistPipelineTests
         // HitlGate is always resolved by SpecialistPipeline.Apply (issue #17),
         // but none of these tests exercise a gated tool call (FakeChatClient
         // never triggers a real function call at all), so a DatabasePool
-        // pointed at an unreachable connection string is safe — Npgsql's
+        // pointed at an unreachable connection string is safe — MySqlConnector's
         // data source is lazily connected, never touched here. HitlGate also
         // needs its own AgentSettings from DI — separate from the settings
         // instance each test passes directly to SpecialistPipeline.Apply.
@@ -208,7 +208,7 @@ public sealed class SpecialistPipelineTests
 /// <see cref="ContextEnricher"/> (previously wired to nothing in production,
 /// see issue #12) attachable via
 /// <see cref="ChatClientAgentOptions.AIContextProviders"/>. Only the
-/// no-identity short-circuit is covered here without a real Postgres
+/// no-identity short-circuit is covered here without a real MySql
 /// connection; the enrichment path itself is already covered against a real
 /// database by <c>ContextEnricherTests</c>.
 /// </summary>

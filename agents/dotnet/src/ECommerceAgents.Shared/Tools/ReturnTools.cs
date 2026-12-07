@@ -182,13 +182,11 @@ public sealed class ReturnTools(DatabasePool pool, AgentSettings settings, Idemp
         // store yet (#30's backstop is still open), which makes the database
         // constraint the only thing standing between a double-click and two
         // refunds.
-        var returnId = await conn.QueryFirstOrDefaultAsync<Guid?>(
-            @"INSERT INTO returns (order_id, user_id, reason, status, refund_method, refund_amount)
-              SELECT o.id, o.user_id, @reason, 'requested', @refundMethod, o.total
+        var returnId = await conn.InsertIfSelectedAsync(@"INSERT INTO returns (id, order_id, user_id, reason, status, refund_method, refund_amount)
+              SELECT @insertId, o.id, o.user_id, @reason, 'requested', @refundMethod, o.total
               FROM orders o JOIN users u ON o.user_id = u.id
               WHERE o.id = @id AND u.email = @email
-                AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id)
-              RETURNING id",
+                AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id)",
             new { id, email, reason, refundMethod }
         );
 
@@ -246,13 +244,12 @@ public sealed class ReturnTools(DatabasePool pool, AgentSettings settings, Idemp
         // Guarded on the current status inside the UPDATE, so two concurrent
         // calls cannot both refund — the same claim-before-acting shape #28
         // established for HITL approvals.
-        var refunded = await conn.QueryFirstOrDefaultAsync(
-            @"UPDATE returns r
-              SET status = 'refunded', resolved_at = NOW()
-              FROM orders o, users u
-              WHERE r.id = @id AND r.order_id = o.id AND o.user_id = u.id
-                AND u.email = @email AND r.status <> 'refunded'
-              RETURNING r.id, r.refund_amount, r.refund_method",
+        var refunded = await conn.UpdateAndFetchAsync(
+                    @"UPDATE returns r JOIN orders o ON r.order_id = o.id JOIN users u ON o.user_id = u.id
+              SET r.status = 'refunded', r.resolved_at = NOW(6)
+              WHERE r.id = @id
+                AND u.email = @email AND r.status <> 'refunded'",
+                    "SELECT id, refund_amount, refund_method FROM returns WHERE id = @id",
             new { id, email }
         );
 

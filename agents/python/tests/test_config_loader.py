@@ -22,6 +22,10 @@ def _reload_with_env(monkeypatch, **env) -> object:
         "OPENAI_API_KEY",
         "LLM_MODEL",
         "LLM_BASE_URL",
+        "EMBEDDING_BASE_URL",
+        "EMBEDDING_MODEL",
+        "EMBEDDING_API_KEY",
+        "AZURE_EMBEDDING_DEPLOYMENT",
         "AZURE_OPENAI_ENDPOINT",
         "AZURE_OPENAI_KEY",
         "AZURE_OPENAI_DEPLOYMENT",
@@ -90,6 +94,22 @@ def test_get_chat_client_defaults_to_no_base_url_override(monkeypatch) -> None:
     )
     client = factory.get_chat_client()
     assert not client.base_url
+
+
+@pytest.mark.asyncio
+async def test_embedding_endpoint_is_independent_of_chat_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = _reload_with_env(
+        monkeypatch,
+        LLM_PROVIDER="azure",
+        AZURE_EMBEDDING_DEPLOYMENT="old-azure-embedding",
+        EMBEDDING_BASE_URL="http://127.0.0.1:8000/v1",
+        EMBEDDING_MODEL="BAAI/bge-m3",
+    )
+
+    async with factory.get_embeddings_client() as client:
+        assert str(client.base_url) == "http://127.0.0.1:8000/v1/"
+    assert factory.get_embedding_model() == "BAAI/bge-m3"
+    assert factory.get_embedding_profile() == "BAAI/bge-m3"
 
 
 def test_get_chat_client_uses_azure_when_provider_is_azure(monkeypatch) -> None:
@@ -220,13 +240,13 @@ def test_get_checkpoint_storage_memory_backend(monkeypatch) -> None:
 
 def test_get_checkpoint_storage_rejects_unknown_backend(monkeypatch) -> None:
     factory = _reload_with_env(monkeypatch, MAF_CHECKPOINT_BACKEND="cassandra")
-    with pytest.raises(ValueError, match="postgres\\|file\\|memory"):
+    with pytest.raises(ValueError, match="mysql\\|file\\|memory"):
         factory.get_checkpoint_storage()
 
 
 def test_get_session_storage_rejects_unknown_backend(monkeypatch) -> None:
     factory = _reload_with_env(monkeypatch, MAF_SESSION_BACKEND="cassandra")
-    with pytest.raises(ValueError, match="postgres\\|file\\|memory"):
+    with pytest.raises(ValueError, match="mysql\\|file\\|memory"):
         factory.get_session_storage()
 
 

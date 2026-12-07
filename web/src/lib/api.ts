@@ -71,7 +71,7 @@ export interface GroundingClaim {
 
 /**
  * Server-side grounding verdict for one assistant message — how many of its
- * product/order card claims were checked against Postgres, not just
+ * product/order card claims were checked against MySQL, not just
  * format-validated (shared/grounding/middleware.py::_attach_report). Present
  * only when `GROUNDING_MODE` is `annotate` or `enforce` (default: annotate).
  */

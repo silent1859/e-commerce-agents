@@ -2,7 +2,7 @@
 
 Anonymous (storefront) path only — it skips every DB call except the
 initial ``get_pool()`` existence check, so this exercises the real
-``chat()`` function (not a mock of it) without needing a live Postgres.
+``chat()`` function (not a mock of it) without needing a live MySQL.
 Verifies both the default mode and an explicit ``mode`` in the request
 body reach the right :class:`OrchestrationMode`, and that an unknown mode
 name surfaces as a 400 rather than an unhandled ``UnknownModeError``.

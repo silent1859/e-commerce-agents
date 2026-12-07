@@ -295,7 +295,7 @@ public sealed class ReviewTools(DatabasePool pool, AgentSettings settings)
               FROM reviews r
               JOIN users u ON r.user_id = u.id
               WHERE r.product_id = @pid
-                AND (r.title ILIKE @kw OR r.body ILIKE @kw)
+                AND (LOWER(r.title) LIKE LOWER(@kw) OR LOWER(r.body) LIKE LOWER(@kw))
               ORDER BY r.helpful_count DESC, r.created_at DESC
               LIMIT 20",
             new { pid, kw = $"%{keyword}%" }
@@ -378,7 +378,7 @@ public sealed class ReviewTools(DatabasePool pool, AgentSettings settings)
             var recentAvg = await conn.ExecuteScalarAsync<decimal?>(
                 @"SELECT AVG(rating) FROM reviews
                   WHERE product_id = @pid
-                    AND created_at >= NOW() - INTERVAL '90 days'",
+                    AND created_at >= NOW() - INTERVAL 90 DAY",
                 new { pid }
             );
 
@@ -489,17 +489,17 @@ public sealed class ReviewTools(DatabasePool pool, AgentSettings settings)
         }
 
         var rows = (await conn.QueryAsync(
-            @"SELECT DATE_TRUNC('month', created_at) AS month,
+            @"SELECT DATE_FORMAT(created_at, '%Y-%m') AS month,
                      AVG(rating) AS avg_rating,
                      COUNT(*) AS review_count
               FROM reviews
               WHERE product_id = @pid
-                AND created_at >= NOW() - (@months || ' months')::interval
-              GROUP BY DATE_TRUNC('month', created_at)
+                AND created_at >= NOW() - INTERVAL @months MONTH
+              GROUP BY DATE_FORMAT(created_at, '%Y-%m')
               ORDER BY month ASC",
             new { pid, months = months.ToString() }
         )).Select(r => new MonthlySentiment(
-            Month: ((DateTime)r.month).ToString("yyyy-MM"),
+            Month: (string)r.month,
             AverageRating: Math.Round((decimal)r.avg_rating, 2),
             ReviewCount: (int)r.review_count
         )).ToList();

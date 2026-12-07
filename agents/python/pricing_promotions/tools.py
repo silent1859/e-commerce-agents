@@ -95,7 +95,7 @@ async def validate_coupon(
 def _as_list(value: object) -> list[str]:
     """Normalise a rules field that may be a scalar or a list.
 
-    `promotions.rules` is untyped JSONB and the seeded rows are inconsistent:
+    `promotions.rules` is untyped JSON and the seeded rows are inconsistent:
     `buy_x_get_y` uses a singular `category`, `flash_sale` a plural
     `categories`. Reading only one spelling is what made both promotions
     silently match nothing.
@@ -110,7 +110,7 @@ def _as_list(value: object) -> list[str]:
 
 
 def _pct(value: object) -> float:
-    """A percentage from untyped JSONB, or 0.0 if it isn't one."""
+    """A percentage from untyped JSON, or 0.0 if it isn't one."""
     try:
         pct = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):

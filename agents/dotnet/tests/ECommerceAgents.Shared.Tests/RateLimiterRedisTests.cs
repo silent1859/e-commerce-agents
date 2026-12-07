@@ -14,7 +14,7 @@ namespace ECommerceAgents.Shared.Tests;
 /// that the algorithm bounds anything.
 ///
 /// Skips when Redis is unreachable rather than failing, matching how the
-/// Postgres-backed tests treat their dependency: the local stack runs Redis
+/// MySql-backed tests treat their dependency: the local stack runs Redis
 /// (<c>docker-compose.yml</c>), CI does too, and a developer without it should
 /// not see a red build for infrastructure they were never asked to run.
 /// </summary>

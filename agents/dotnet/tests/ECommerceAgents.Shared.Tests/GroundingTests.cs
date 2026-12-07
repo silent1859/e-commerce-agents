@@ -98,24 +98,22 @@ public sealed class ClaimExtractorTests
     }
 }
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class GroundingVerifierTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private Guid _productId;
 
-    public GroundingVerifierTests(PostgresFixture pg) => _pg = pg;
+    public GroundingVerifierTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
         _pool = new DatabasePool(new AgentSettings { DatabaseUrl = _pg.ConnectionString });
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE order_items, orders, products, users RESTART IDENTITY CASCADE");
-        _productId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Real Product', 'd', 'Electronics', 'Acme', 100.00) RETURNING id"
-        );
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1");
+        _productId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Real Product', 'd', 'Electronics', 'Acme', 100.00)", new { });
     }
 
     public async Task DisposeAsync() => await _pool.DisposeAsync();
@@ -239,13 +237,10 @@ public sealed class GroundingVerifierTests : IAsyncLifetime
         Guid orderId;
         await using (var conn = await _pool.OpenAsync())
         {
-            var userId = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO users (email, password_hash, name, role)
-                  VALUES ('grounding@example.com', 'x', 'G', 'customer') RETURNING id"
-            );
-            orderId = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO orders (user_id, status, total, tracking_number, shipping_address)
-                  VALUES (@userId, 'shipped', 55.00, 'TRK99XZ', '{}'::jsonb) RETURNING id",
+            var userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+                  VALUES (@insertId, 'grounding@example.com', 'x', 'G', 'customer')", new { });
+            orderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, tracking_number, shipping_address)
+                  VALUES (@insertId, @userId, 'shipped', 55.00, 'TRK99XZ', '{}')",
                 new { userId }
             );
         }

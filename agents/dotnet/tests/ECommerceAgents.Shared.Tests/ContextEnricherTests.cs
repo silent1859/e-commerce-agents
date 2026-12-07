@@ -8,8 +8,8 @@ using Xunit;
 
 namespace ECommerceAgents.Shared.Tests;
 
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
 /// <summary>
 /// Parity tests for <see cref="ContextEnricher"/> — the .NET twin of
@@ -17,16 +17,16 @@ public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture
 /// DB state the enriched <c>UserContext</c> text contains the same
 /// user / orders / memories sections.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class ContextEnricherTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private ContextEnricher _enricher = null!;
     private const string Email = "tester@example.com";
     private Guid _userId;
 
-    public ContextEnricherTests(PostgresFixture pg) => _pg = pg;
+    public ContextEnricherTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -40,7 +40,7 @@ public sealed class ContextEnricherTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE agent_memories, order_items, orders, products, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE agent_memories; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         await _pool.DisposeAsync();
     }
@@ -98,22 +98,20 @@ public sealed class ContextEnricherTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE agent_memories, order_items, orders, products, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE agent_memories; TRUNCATE TABLE order_items; TRUNCATE TABLE orders; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role, loyalty_tier, total_spend)
-              VALUES (@email, 'x', 'Tester', 'customer', 'gold', 2500.00)
-              RETURNING id",
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role, loyalty_tier, total_spend)
+              VALUES (@insertId, @email, 'x', 'Tester', 'customer', 'gold', 2500.00)",
             new { email = Email }
         );
 
         const string addr = "{\"street\":\"100 Test\",\"city\":\"SF\",\"state\":\"CA\",\"zip\":\"94105\",\"country\":\"US\"}";
         await conn.ExecuteAsync(
             @"INSERT INTO orders (user_id, status, total, shipping_address, created_at)
-              VALUES (@uid, 'placed',    19.99,  @addr::jsonb, NOW() - INTERVAL '5 days'),
-                     (@uid, 'delivered', 39.98,  @addr::jsonb, NOW() - INTERVAL '10 days'),
-                     (@uid, 'delivered', 129.00, @addr::jsonb, NOW() - INTERVAL '30 days')",
+              VALUES (@uid, 'placed',    19.99,  @addr, NOW() - INTERVAL 5 DAY),
+                     (@uid, 'delivered', 39.98,  @addr, NOW() - INTERVAL 10 DAY),
+                     (@uid, 'delivered', 129.00, @addr, NOW() - INTERVAL 30 DAY)",
             new { uid = _userId, addr }
         );
 
@@ -121,9 +119,9 @@ public sealed class ContextEnricherTests : IAsyncLifetime
             @"INSERT INTO agent_memories (user_id, category, content, importance, is_active, expires_at)
               VALUES
                 (@uid, 'preference', 'Prefers wireless headphones',              8, TRUE,  NULL),
-                (@uid, 'preference', 'Prefers express shipping',                 6, TRUE,  NOW() + INTERVAL '30 days'),
+                (@uid, 'preference', 'Prefers express shipping',                 6, TRUE,  NOW() + INTERVAL 30 DAY),
                 (@uid, 'preference', 'INACTIVE entry — should not surface',      9, FALSE, NULL),
-                (@uid, 'preference', 'EXPIRED entry — should not surface',       9, TRUE,  NOW() - INTERVAL '1 day')",
+                (@uid, 'preference', 'EXPIRED entry — should not surface',       9, TRUE,  NOW() - INTERVAL 1 DAY)",
             new { uid = _userId }
         );
     }

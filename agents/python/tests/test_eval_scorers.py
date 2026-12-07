@@ -4,7 +4,7 @@ path (never mock the database); pure/no-network for llm_judge's parsing.
 
 from __future__ import annotations
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 
@@ -33,19 +33,19 @@ def test_score_from_report_computes_ratio() -> None:
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool) -> ecommerce_db.Pool:
     return clean_db
 
 
 @pytest.mark.asyncio
-async def test_score_groundedness_no_claims_in_text(db_pool: asyncpg.Pool) -> None:
+async def test_score_groundedness_no_claims_in_text(db_pool: ecommerce_db.Pool) -> None:
     score, report = await score_groundedness("Sure, happy to help — no products here.", db_pool)
     assert score == 1.0
     assert report["total"] == 0
 
 
 @pytest.mark.asyncio
-async def test_score_groundedness_fabricated_product_scores_zero(db_pool: asyncpg.Pool) -> None:
+async def test_score_groundedness_fabricated_product_scores_zero(db_pool: ecommerce_db.Pool) -> None:
     text = f'```product\n{{"name": "Ghost", "id": "{_PRODUCT_ID}", "price": 5.0}}\n```'
     score, report = await score_groundedness(text, db_pool)
     assert score == 0.0
@@ -53,12 +53,12 @@ async def test_score_groundedness_fabricated_product_scores_zero(db_pool: asyncp
 
 
 @pytest.mark.asyncio
-async def test_score_groundedness_real_product_scores_one(db_pool: asyncpg.Pool) -> None:
+async def test_score_groundedness_real_product_scores_one(db_pool: ecommerce_db.Pool) -> None:
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO products (name, description, category, brand, price, is_active)
-               VALUES ('Widget', 'A widget', 'Electronics', 'Acme', 49.99, TRUE)
-               RETURNING id""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO products (id, name, description, category, brand, price, is_active)
+               VALUES ($1, 'Widget', 'A widget', 'Electronics', 'Acme', 49.99, TRUE)""",
+            "SELECT id FROM products WHERE id = $1",
         )
     pid = str(row["id"])
     text = f'```product\n{{"name": "Widget", "id": "{pid}", "price": 49.99}}\n```'

@@ -15,7 +15,7 @@ USER_SCHEMA_CONTEXT = """
 
 ORDER_SCHEMA_CONTEXT = """
 ## Database: Orders & Returns
-- **orders**: id (UUID), user_id (FK→users), status, total, shipping_address (JSONB: street/city/state/zip/country), shipping_carrier, tracking_number, coupon_code, discount_amount, created_at
+- **orders**: id (UUID), user_id (FK→users), status, total, shipping_address (JSON: street/city/state/zip/country), shipping_carrier, tracking_number, coupon_code, discount_amount, created_at
   - Status flow: placed → confirmed → shipped → out_for_delivery → delivered
   - Also: cancelled (from placed/confirmed), returned (from delivered)
 - **order_items**: order_id (FK→orders), product_id (FK→products), quantity, unit_price, subtotal
@@ -28,9 +28,9 @@ ORDER_SCHEMA_CONTEXT = """
 
 PRODUCT_SCHEMA_CONTEXT = """
 ## Database: Products
-- **products**: id (UUID), name, description, category, brand, price, original_price, image_url, rating (1.0-5.0), review_count, specs (JSONB), is_active, created_at
+- **products**: id (UUID), name, description, category, brand, price, original_price, image_url, rating (1.0-5.0), review_count, specs (JSON), is_active, created_at
   - Categories: Electronics, Clothing, Home, Sports, Books
-  - specs JSONB varies by category (e.g., Electronics: battery, weight, connectivity; Clothing: material, fit)
+  - specs JSON varies by category (e.g., Electronics: battery, weight, connectivity; Clothing: material, fit)
   - If original_price > price, the product is on sale
 - **product_embeddings**: product_id (FK→products), embedding (vector 1536-dim) — for semantic search
 - **price_history**: product_id (FK→products), price, recorded_at — 90 days of daily prices
@@ -54,9 +54,9 @@ PRICING_SCHEMA_CONTEXT = """
   - Discount types: percentage (e.g., 10% off), fixed (e.g., $25 off)
   - applicable_categories: NULL means all categories, or array like {Electronics,Home}
   - user_specific_email: NULL means any user, or specific email for personal coupons
-- **promotions**: name, type, rules (JSONB), start_date, end_date, is_active
+- **promotions**: name, type, rules (JSON), start_date, end_date, is_active
   - Types: bundle (buy multiple products for discount), buy_x_get_y (quantity discount), flash_sale (category-wide discount)
-  - rules JSONB varies: bundle has {products: [...], discount_pct: N}, buy_x_get_y has {category, min_quantity, discount_pct}
+  - rules JSON varies: bundle has {products: [...], discount_pct: N}, buy_x_get_y has {category, min_quantity, discount_pct}
 - **loyalty_tiers**: name, min_spend, discount_pct, free_shipping_threshold, priority_support
   - bronze: $0+, 0% discount
   - silver: $1000+, 5% discount, free shipping over $75

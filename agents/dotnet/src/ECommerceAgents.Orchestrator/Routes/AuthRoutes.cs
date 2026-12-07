@@ -69,10 +69,9 @@ public static class AuthRoutes
         }
 
         var name = request.FullName ?? email;
-        var inserted = await conn.QuerySingleAsync(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES (@email, @passwordHash, @name, @role)
-              RETURNING id, loyalty_tier, total_spend",
+        var inserted = await conn.InsertAndFetchAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, @email, @passwordHash, @name, @role)",
+                "SELECT id, loyalty_tier, total_spend FROM users WHERE id = @insertId",
             new { email, passwordHash, name, role }
         );
 

@@ -12,13 +12,14 @@ same thing, plus a second copy of any card fence (orchestrator.yaml
 explicitly instructs the orchestrator to re-emit the specialist's fence
 verbatim on top of its own framing prose).
 
-Real Postgres (clean_db) — exercises the real POST /api/chat/stream route
+Real MySQL (clean_db) — exercises the real POST /api/chat/stream route
 end to end and asserts on the actual persisted `messages.content` row, not
 just the in-memory SSE frames.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -26,7 +27,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from orchestrator.routes import optional_auth, router
-from shared.context import current_stream_queue, current_user_email, current_user_role
+from shared.context import current_steps, current_stream_queue, current_user_email, current_user_role
 
 
 @pytest.mark.asyncio
@@ -68,8 +69,13 @@ async def test_specialist_delta_preview_is_not_persisted_into_the_final_message(
 
     async def _fake_run_agent_native_stream(agent, message, history=None, metadata_box=None):
         queue = current_stream_queue.get()
-        if queue is not None:
-            queue.put_nowait(("delta", "product-discovery", specialist_text))
+        steps = current_steps.get()
+        assert queue is not None and steps is not None
+        step = {"agent": "product-discovery", "tool_name": "semantic_search", "status": "success", "_live": True}
+        steps.append(step)
+        queue.put_nowait(("frame", "step", step))
+        queue.put_nowait(("delta", "product-discovery", specialist_text))
+        steps.append({"tool_name": "call_specialist_agent", "status": "success"})
         yield orchestrator_text
 
     monkeypatch.setattr("shared.agent_host._run_agent_native_stream", _fake_run_agent_native_stream)
@@ -93,9 +99,19 @@ async def test_specialist_delta_preview_is_not_persisted_into_the_final_message(
     # real-time UX, not removed, only no longer double-persisted.
     assert "event: delta" in body
     assert specialist_text.splitlines()[0] in body  # the delta frame's own text reached the wire
+    events = []
+    for frame in body.split("\n\n"):
+        if frame.startswith(("event: step", "event: metadata")):
+            event, data = frame.splitlines()
+            events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    streamed_steps = [payload for event, payload in events if event == "step"]
+    assert [step["tool_name"] for step in streamed_steps] == ["semantic_search", "call_specialist_agent"]
+    metadata = next(payload for event, payload in events if event == "metadata")
+    assert metadata["agents_involved"] == ["orchestrator", "product-discovery"]
 
     row = await clean_db.fetchrow(
-        "SELECT content FROM messages WHERE role = 'assistant' ORDER BY created_at DESC LIMIT 1"
+        """SELECT content, agents_involved, metadata FROM messages
+           WHERE role = 'assistant' ORDER BY created_at DESC LIMIT 1"""
     )
     assert row is not None
     persisted = row["content"]
@@ -107,3 +123,16 @@ async def test_specialist_delta_preview_is_not_persisted_into_the_final_message(
     # The card fence appears exactly once in what's actually saved, not
     # twice (once from the specialist's delta, once from the orchestrator).
     assert persisted.count("```product") == 1
+    assert row["agents_involved"] == metadata["agents_involved"]
+    saved = json.loads(row["metadata"])
+    assert saved["agents_involved"] == metadata["agents_involved"]
+    assert saved["steps"] == [{key: val for key, val in step.items() if key != "_live"} for step in streamed_steps]
+    trace = await clean_db.fetch(
+        """SELECT s.tool_name FROM agent_execution_steps s JOIN usage_logs u ON u.id = s.usage_log_id
+           WHERE u.session_id = $1 ORDER BY s.step_index""",
+        metadata["conversation_id"],
+    )
+    assert [row["tool_name"] for row in trace] == [
+        "product-discovery:semantic_search",
+        "orchestrator:call_specialist_agent",
+    ]

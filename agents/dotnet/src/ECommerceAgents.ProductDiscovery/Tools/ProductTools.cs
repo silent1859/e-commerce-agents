@@ -1,3 +1,5 @@
+using ECommerceAgents.Shared.Configuration;
+using System.Text.RegularExpressions;
 using ECommerceAgents.Shared.Tools;
 using Dapper;
 using ECommerceAgents.Shared.Agents;
@@ -16,10 +18,13 @@ namespace ECommerceAgents.ProductDiscovery.Tools;
 /// same so both stacks answer equivalent queries against the same
 /// schema.
 /// </summary>
-public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embeddingProvider)
+public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embeddingProvider, AgentSettings? settings = null)
 {
     private readonly DatabasePool _pool = pool;
     private readonly IEmbeddingProvider _embeddingProvider = embeddingProvider;
+    private readonly string _embeddingProfile = embeddingProvider is ReplayEmbeddingProvider
+        ? "replay"
+        : EmbeddingClientFactory.EmbeddingModelName(settings ?? new AgentSettings());
 
     /// <summary>
     /// Whitelist of allowed <c>ORDER BY</c> clauses. Keys come from the
@@ -39,17 +44,49 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
 
     private const string DefaultSortClause = "p.rating DESC, p.review_count DESC";
 
-    /// <summary>
-    /// SQL expression turning a text parameter into an OR-joined tsquery.
-    /// <c>plainto_tsquery</c> ANDs its lexemes, so "noise cancelling headphones"
-    /// would match only products carrying all three terms — the same
-    /// all-terms-required behavior as the per-word ILIKE loop this replaced,
-    /// which is why those queries returned nothing. Rewriting the operators to
-    /// <c>|</c> makes any term a match and leaves <c>ts_rank</c> to sort full
-    /// matches above partial ones. Mirrors Python's <c>shared/search.py</c>.
-    /// </summary>
-    private static string OrJoinedTsQuery(string parameter) =>
-        $"replace(plainto_tsquery('english', {parameter})::text, '&', '|')::tsquery";
+    private const string CurrentEmbedding =
+        "(pe.source_hash IS NULL OR pe.source_hash = " +
+        "SHA2(JSON_ARRAY(p.name, p.description, p.category, p.brand, p.price, p.specs), 256))";
+
+    // LIMIT keeps the query JSON materialized once, as in the Python query.
+    private static readonly string VectorScoresCte = $"""
+        query_embedding AS (SELECT CAST(@vector AS JSON) AS embedding LIMIT 1),
+        vector_components AS (
+            SELECT pe.id AS embedding_id, pe.product_id, d.component AS x,
+                   CAST(NULLIF(
+                       JSON_UNQUOTE(JSON_EXTRACT(q.embedding, CONCAT('$[', d.n - 1, ']'))), 'null'
+                   ) AS DOUBLE) AS y
+            FROM product_embeddings pe
+            JOIN products p ON p.id = pe.product_id AND p.is_active = TRUE
+            CROSS JOIN query_embedding q
+            JOIN JSON_TABLE(pe.embedding, '$[*]' COLUMNS (n FOR ORDINALITY, component DOUBLE PATH '$')) AS d
+            WHERE pe.embedding_model = @profile AND JSON_LENGTH(pe.embedding) = JSON_LENGTH(q.embedding)
+              AND {CurrentEmbedding}
+        ),
+        embedding_scores AS (
+            SELECT product_id, SUM(x * y) / NULLIF(SQRT(SUM(x * x) * SUM(y * y)), 0) AS similarity
+            FROM vector_components
+            GROUP BY embedding_id, product_id
+        ),
+        vector_scores AS (
+            SELECT product_id, MAX(similarity) AS similarity
+            FROM embedding_scores
+            GROUP BY product_id
+        )
+        """;
+
+    private static readonly HashSet<string> Stopwords =
+        ["a", "an", "and", "for", "in", "is", "of", "on", "or", "the", "to", "with"];
+
+    private static string SearchTerms(string? text) => string.Join(" ",
+        Regex.Matches((text ?? "").ToLowerInvariant(), @"[\p{L}\p{N}]+")
+            .Select(match => match.Value)
+            .Where(word => word.Length >= 2 && !Stopwords.Contains(word)));
+
+    private static string TextScore(string parameter) =>
+        $"(MATCH(p.name, p.brand, p.description) AGAINST ({parameter} IN BOOLEAN MODE)"
+        + $" + 4 * MATCH(p.name) AGAINST ({parameter} IN BOOLEAN MODE)"
+        + $" + 2 * MATCH(p.brand) AGAINST ({parameter} IN BOOLEAN MODE))";
 
     /// <summary>
     /// Reciprocal Rank Fusion constant (Cormack et al. 2009). Large enough that
@@ -88,16 +125,13 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
         var parameters = new DynamicParameters();
         var idx = 1;
 
-        // Postgres full-text search over the weighted search_vector column.
-        string? tsQuery = null;
-        if (!string.IsNullOrWhiteSpace(query))
+        string? relevance = null;
+        var terms = SearchTerms(query);
+        if (terms.Length > 0)
         {
-            tsQuery = OrJoinedTsQuery($"@p{idx}");
-            // A stopword- or punctuation-only query reduces to an empty tsquery,
-            // which matches nothing. Treat that as "no text query" and let the
-            // remaining filters stand on their own.
-            conditions.Add($"({tsQuery} = ''::tsquery OR p.search_vector @@ {tsQuery})");
-            parameters.Add($"p{idx}", query);
+            relevance = TextScore($"@p{idx}");
+            conditions.Add($"{relevance} > 0");
+            parameters.Add($"p{idx}", terms);
             idx++;
         }
 
@@ -131,9 +165,9 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
         {
             order = clause;
         }
-        else if (tsQuery is not null)
+        else if (relevance is not null)
         {
-            order = $"ts_rank(p.search_vector, {tsQuery}) DESC, {DefaultSortClause}";
+            order = $"{relevance} DESC, {DefaultSortClause}";
         }
         else
         {
@@ -254,8 +288,8 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
             FROM products p
             JOIN order_items oi ON oi.product_id = p.id
             JOIN orders o ON oi.order_id = o.id
-            WHERE o.created_at >= NOW() - (@days || ' days')::interval
-              AND (@category::text IS NULL OR p.category = @category)
+            WHERE o.created_at >= NOW() - INTERVAL @days DAY
+              AND (@category IS NULL OR p.category = @category)
             GROUP BY p.id, p.name, p.category, p.brand, p.price, p.rating
             ORDER BY units_sold DESC
             LIMIT @limit";
@@ -277,58 +311,51 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
         )).ToList();
     }
 
-    [Description("Search products using semantic similarity via pgvector embeddings. Best for vague or descriptive queries like 'something cozy for winter' or 'gift for a tech enthusiast'.")]
+    [Description("Search products using semantic similarity via dense embeddings. Best for vague or descriptive queries like 'something cozy for winter' or 'gift for a tech enthusiast'.")]
     public async Task<List<SemanticSearchResult>> SemanticSearch(
         [Description("Descriptive search query in natural language")] string query,
         [Description("Max results")] int limit = 5
     )
     {
-        var vectorText = await EmbedAsync(query);
-
-        // Pull a wider candidate set from each arm than we return — fusion only has
-        // something to work with if a product can appear in one list but not the other.
-        var candidates = Math.Max(limit * 4, 20);
-        var tsQuery = OrJoinedTsQuery("@query");
-
-        // Hybrid retrieval: rank by vector cosine and by full-text relevance
-        // independently, then fuse with Reciprocal Rank Fusion. RRF sums
-        // 1/(k+rank) across arms, so a product both arms like outranks one that
-        // tops a single arm, and neither arm's raw scores need a comparable scale.
-        var sql = $@"
-            WITH vec AS (
-                SELECT pe.product_id,
-                       1 - (pe.embedding <=> @vector::vector) AS similarity,
-                       ROW_NUMBER() OVER (ORDER BY pe.embedding <=> @vector::vector) AS rank
-                FROM product_embeddings pe
-                JOIN products p ON pe.product_id = p.id
-                WHERE p.is_active = TRUE
-                LIMIT @candidates
-            ),
-            fts AS (
-                SELECT p.id AS product_id,
-                       ROW_NUMBER() OVER (ORDER BY ts_rank(p.search_vector, {tsQuery}) DESC) AS rank
-                FROM products p
-                WHERE p.is_active = TRUE
-                  AND {tsQuery} <> ''::tsquery
-                  AND p.search_vector @@ {tsQuery}
-                LIMIT @candidates
-            ),
-            fused AS (
-                SELECT COALESCE(v.product_id, f.product_id) AS product_id,
-                       v.similarity,
-                       COALESCE(1.0 / ({RrfK} + v.rank), 0) + COALESCE(1.0 / ({RrfK} + f.rank), 0) AS score
-                FROM vec v
-                FULL OUTER JOIN fts f ON v.product_id = f.product_id
-            )
-            SELECT p.id, p.name, p.description, p.category, p.brand, p.price, p.rating, p.image_url,
-                   fu.similarity, fu.score
-            FROM fused fu
-            JOIN products p ON p.id = fu.product_id
-            ORDER BY fu.score DESC, p.rating DESC
-            LIMIT @limit";
-
         await using var conn = await _pool.OpenAsync();
-        var rows = await conn.QueryAsync(sql, new { vector = vectorText, query, candidates, limit });
+        limit = Math.Clamp(limit, 1, 50);
+        var candidates = Math.Max(limit * 4, 20);
+        var profile = _embeddingProfile;
+        var hasEmbeddings = await conn.ExecuteScalarAsync<int?>(
+            "SELECT 1 FROM product_embeddings WHERE embedding_model = @profile LIMIT 1", new { profile });
+        var vector = hasEmbeddings.HasValue ? await EmbedAsync(query) : "[]";
+        var relevance = TextScore("@query");
+        var sql = $@"
+        WITH {VectorScoresCte},
+        vec AS (
+            SELECT product_id, similarity,
+                   ROW_NUMBER() OVER (ORDER BY similarity DESC, product_id) AS position
+            FROM vector_scores WHERE similarity IS NOT NULL
+            ORDER BY similarity DESC, product_id LIMIT @candidates
+        ),
+        fts AS (
+            SELECT p.id AS product_id,
+                   ROW_NUMBER() OVER (ORDER BY {relevance} DESC, p.id) AS position
+            FROM products p
+            WHERE p.is_active = TRUE AND {relevance} > 0
+            ORDER BY {relevance} DESC, p.id LIMIT @candidates
+        ),
+        scores AS (
+            SELECT product_id, similarity, 1.0 / ({RrfK} + position) AS score FROM vec
+            UNION ALL
+            SELECT product_id, NULL, 1.0 / ({RrfK} + position) AS score FROM fts
+        ),
+        fused AS (
+            SELECT product_id, MAX(similarity) AS similarity, SUM(score) AS score
+            FROM scores GROUP BY product_id
+        )
+        SELECT p.id, p.name, p.description, p.category, p.brand, p.price, p.rating, p.image_url,
+               fu.similarity, fu.score
+        FROM fused fu
+        JOIN products p ON p.id = fu.product_id
+        ORDER BY fu.score DESC, p.rating DESC, p.id
+        LIMIT @limit";
+        var rows = await conn.QueryAsync(sql, new { vector, profile, query = SearchTerms(query), candidates, limit });
         return rows.Select(r => new SemanticSearchResult(
             Id: ((Guid)r.id).ToString(),
             Name: (string)r.name,
@@ -339,8 +366,8 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
             Rating: (decimal)r.rating,
             // Null when only the text arm matched — the product has no embedding
             // row, or ranked outside the vector candidate window.
-            Similarity: r.similarity is null ? null : Math.Round((double)r.similarity, 3),
-            Score: Math.Round((double)r.score, 5),
+            Similarity: r.similarity is null ? (double?)null : Math.Round((double)r.similarity, 3),
+            Score: Math.Round(Convert.ToDouble(r.score), 5),
             ImageUrl: (string?)r.image_url
         )).ToList();
     }
@@ -359,8 +386,10 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
         await using var conn = await _pool.OpenAsync();
 
         var refVectorText = await conn.QuerySingleOrDefaultAsync<string?>(
-            "SELECT embedding::text FROM product_embeddings WHERE product_id = @pid",
-            new { pid }
+            $@"SELECT pe.embedding FROM product_embeddings pe JOIN products p ON p.id = pe.product_id
+               WHERE pe.product_id = @pid AND pe.embedding_model = @profile AND {CurrentEmbedding}
+               ORDER BY pe.created_at DESC LIMIT 1",
+            new { pid, profile = _embeddingProfile }
         );
         if (refVectorText is null)
         {
@@ -368,14 +397,12 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
         }
 
         var rows = await conn.QueryAsync(
-            @"SELECT p.id, p.name, p.category, p.brand, p.price, p.rating,
-                     1 - (pe.embedding <=> @vector::vector) AS similarity
-              FROM product_embeddings pe
-              JOIN products p ON pe.product_id = p.id
-              WHERE pe.product_id != @pid AND p.is_active = TRUE
-              ORDER BY pe.embedding <=> @vector::vector
-              LIMIT @limit",
-            new { vector = refVectorText, pid, limit }
+            $@"WITH {VectorScoresCte}
+              SELECT p.id, p.name, p.category, p.brand, p.price, p.rating, s.similarity
+              FROM vector_scores s JOIN products p ON p.id = s.product_id
+              WHERE p.id <> @pid AND s.similarity IS NOT NULL
+              ORDER BY s.similarity DESC, p.id LIMIT @limit",
+            new { vector = refVectorText, pid, profile = _embeddingProfile, limit = Math.Clamp(limit, 1, 50) }
         );
         return rows.Select(r => new SimilarProductResult(
             Id: ((Guid)r.id).ToString(),
@@ -388,10 +415,6 @@ public sealed class ProductTools(DatabasePool pool, IEmbeddingProvider embedding
         )).ToList();
     }
 
-    /// <summary>Generates a query embedding and renders it as a pgvector text literal
-    /// (e.g. <c>[0.1,0.2,...]</c>) so it can be cast with <c>::vector</c> in SQL —
-    /// mirrors Python's <c>json.dumps(embedding)</c> passed as <c>$1::vector</c>.
-    /// Avoids needing a native Npgsql vector type mapping.</summary>
     private async Task<string> EmbedAsync(string text)
     {
         return await _embeddingProvider.EmbedAsVectorLiteralAsync(text);

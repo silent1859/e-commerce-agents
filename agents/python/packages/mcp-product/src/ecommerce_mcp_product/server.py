@@ -20,14 +20,15 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-import asyncpg
+import ecommerce_db
+from ecommerce_db.search import search_terms, text_score
 from mcp.server.fastmcp import FastMCP
 
 logger = logging.getLogger(__name__)
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
-    "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents",
+    "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents",
 )
 # Embedding model dimension — must match the vectors stored in product_embeddings.
 EMBEDDING_DIM = 1536
@@ -35,28 +36,13 @@ EMBEDDING_DIM = 1536
 # OAuth 2.1 resource-server mode (optional — off by default, unchanged quick-start).
 MCP_AUTH_ENABLED = os.environ.get("MCP_AUTH_ENABLED", "false").lower() == "true"
 
-_pool: asyncpg.Pool | None = None
-
-
-def _or_joined_tsquery(param: str) -> str:
-    """SQL expression turning a text parameter into an OR-joined tsquery.
-
-    ``plainto_tsquery`` ANDs its lexemes, so "noise cancelling headphones"
-    would match only products carrying all three terms. Rewriting the
-    operators to ``|`` makes any term a match and leaves ``ts_rank`` to sort
-    full matches above partial ones.
-
-    Vendored from ``shared/search.py`` — this package is an isolated uv
-    workspace member and must stay installable without the shared library.
-    Keep the two in sync.
-    """
-    return f"replace(plainto_tsquery('english', {param})::text, '&', '|')::tsquery"
+_pool: ecommerce_db.Pool | None = None
 
 
 @asynccontextmanager
 async def _lifespan(server: FastMCP):
     global _pool
-    _pool = await asyncpg.create_pool(DATABASE_URL, min_size=2, max_size=8)
+    _pool = await ecommerce_db.create_pool(DATABASE_URL, min_size=2, max_size=8)
     logger.info("product-mcp: DB pool ready")
     try:
         yield
@@ -102,7 +88,7 @@ if MCP_AUTH_ENABLED:
 mcp = FastMCP("product-discovery-mcp", **_mcp_kwargs)
 
 
-def _get_pool() -> asyncpg.Pool:
+def _get_pool() -> ecommerce_db.Pool:
     if _pool is None:
         raise RuntimeError("DB pool not initialized — server not started yet")
     return _pool
@@ -127,19 +113,13 @@ async def search_products(
     args: list = []
     idx = 1
 
-    tsquery: str | None = None
-    if query and query.strip():
-        # Postgres full-text search over the weighted products.search_vector
-        # column (name=A, brand=B, description=C). Mirrors the native
-        # product_discovery tool so MCP_ENABLED does not change results —
-        # this used to LIKE the whole query as one %phrase%, which required an
-        # exact substring and diverged badly from the native path.
-        tsquery = _or_joined_tsquery(f"${idx}")
-        # Stopword- or punctuation-only queries reduce to an empty tsquery,
-        # which matches nothing; fall back to the filters alone.
-        conditions.append(f"({tsquery} = ''::tsquery OR p.search_vector @@ {tsquery})")
-        args.append(query)
+    relevance = None
+    if terms := search_terms(query):
+        relevance = text_score(f"${idx}")
+        conditions.append(f"{relevance} > 0")
+        args.append(terms)
         idx += 1
+
     if category:
         conditions.append(f"p.category = ${idx}")
         args.append(category)
@@ -165,7 +145,7 @@ async def search_products(
     }.get(sort_by or "", None)
     if order is None:
         # Rank by text relevance when there is a query, else by rating.
-        order = f"ts_rank(p.search_vector, {tsquery}) DESC, p.rating DESC" if tsquery else "p.rating DESC"
+        order = f"{relevance} DESC, p.rating DESC" if relevance else "p.rating DESC"
 
     where = " AND ".join(conditions)
     sql = f"""
@@ -289,7 +269,7 @@ async def get_trending_products(
 ) -> list[dict]:
     """Get trending products ranked by recent order volume."""
     safe_limit = min(limit, 50)
-    conditions = ["p.is_active = TRUE", f"o.created_at >= NOW() - INTERVAL '{days} days'"]
+    conditions = ["p.is_active = TRUE", f"o.created_at >= NOW() - INTERVAL {days} DAY"]
     args: list = []
     idx = 1
 
@@ -341,7 +321,7 @@ async def get_price_history(
         rows = await conn.fetch(
             """SELECT price, recorded_at
                FROM price_history
-               WHERE product_id = $1 AND recorded_at >= NOW() - ($2 || ' days')::interval
+               WHERE product_id = $1 AND recorded_at >= NOW() - INTERVAL $2 DAY
                ORDER BY recorded_at""",
             product_id,
             str(days),

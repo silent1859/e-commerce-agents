@@ -136,13 +136,19 @@ def get_embeddings_client() -> openai.AsyncOpenAI | openai.AsyncAzureOpenAI:
     through to the OpenAI path and raised "OPENAI_API_KEY is required", MAF
     caught that and handed the model an error result, and the agent quietly
     answered from ``search_products`` instead. CI's eval smoke job runs
-    entirely in replay mode, so pgvector semantic search was exercised by no
+    entirely in replay mode, so dense retrieval semantic search was exercised by no
     CI run at all while product-discovery still scored 92%.
     """
     if settings.LLM_PROVIDER.lower() == "replay":
         from shared.replay_embeddings import ReplayEmbeddingsClient
 
         return ReplayEmbeddingsClient()  # type: ignore[return-value]
+
+    if settings.EMBEDDING_BASE_URL:
+        return openai.AsyncOpenAI(
+            api_key=settings.EMBEDDING_API_KEY or "local",
+            base_url=settings.EMBEDDING_BASE_URL,
+        )
 
     if settings.LLM_PROVIDER.lower() == "azure":
         _validate_azure()
@@ -157,9 +163,15 @@ def get_embeddings_client() -> openai.AsyncOpenAI | openai.AsyncAzureOpenAI:
 
 def get_embedding_model() -> str:
     """Correct embedding model (OpenAI) / deployment (Azure) name."""
-    if settings.LLM_PROVIDER.lower() == "azure" and settings.AZURE_EMBEDDING_DEPLOYMENT:
+    if (not settings.EMBEDDING_BASE_URL and settings.LLM_PROVIDER.lower() == "azure"
+            and settings.AZURE_EMBEDDING_DEPLOYMENT):
         return settings.AZURE_EMBEDDING_DEPLOYMENT
     return settings.EMBEDDING_MODEL
+
+
+def get_embedding_profile() -> str:
+    """Prevent mixing vectors from different models and replay runs."""
+    return "replay" if settings.LLM_PROVIDER.lower() == "replay" else get_embedding_model()
 
 
 # ─────────────────────── A2A registry ───────────────────────
@@ -225,13 +237,13 @@ def get_session_storage() -> Any:
     """Return a MAF AgentSession storage backend per MAF_SESSION_BACKEND.
 
     Phase 7 step 1 ships the enumeration + default selection; the concrete
-    Postgres/File implementations land in `plans/refactor/06-session-and-
+    MySQL/File implementations land in `plans/refactor/06-session-and-
     history.md`. Until then, every backend returns None and callers fall
     back to the manual history-forwarding path.
     """
     backend = settings.MAF_SESSION_BACKEND.lower()
-    if backend not in {"postgres", "file", "memory"}:
-        raise ValueError(f"MAF_SESSION_BACKEND must be one of postgres|file|memory, got {backend!r}")
+    if backend not in {"mysql", "file", "memory"}:
+        raise ValueError(f"MAF_SESSION_BACKEND must be one of mysql|file|memory, got {backend!r}")
     logger.debug("Session storage backend: %s (not yet wired — returning None)", backend)
     return None
 
@@ -241,8 +253,8 @@ def get_checkpoint_storage(*, pool: Any = None) -> Any:
 
     Backends:
 
-    - ``postgres`` — durable storage in the ``workflow_checkpoints`` table.
-      Requires an asyncpg pool; either pass one explicitly or rely on
+    - ``mysql`` — durable storage in the ``workflow_checkpoints`` table.
+      Requires an MySQL pool; either pass one explicitly or rely on
       ``shared.db.get_pool()`` (returns ``None`` cleanly when the pool
       isn't initialized, e.g., in scripts).
     - ``file`` — FileCheckpointStorage at ``MAF_CHECKPOINT_DIR``.
@@ -261,20 +273,20 @@ def get_checkpoint_storage(*, pool: Any = None) -> Any:
 
         return InMemoryCheckpointStorage()
 
-    if backend == "postgres":
+    if backend == "mysql":
         if pool is None:
             try:
                 from shared.db import get_pool
 
                 pool = get_pool()
             except Exception as exc:  # pool not initialised (tests, scripts)
-                logger.debug("Postgres pool unavailable for checkpoint storage: %s", exc)
+                logger.debug("MySQL pool unavailable for checkpoint storage: %s", exc)
                 return None
-        from shared.checkpoint_storage import PostgresCheckpointStorage
+        from shared.checkpoint_storage import MySqlCheckpointStorage
 
-        return PostgresCheckpointStorage(pool)
+        return MySqlCheckpointStorage(pool)
 
-    raise ValueError(f"MAF_CHECKPOINT_BACKEND must be one of postgres|file|memory, got {backend!r}")
+    raise ValueError(f"MAF_CHECKPOINT_BACKEND must be one of mysql|file|memory, got {backend!r}")
 
 
 # ─────────────────────── OAuth2 token verification ─────────

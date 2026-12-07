@@ -22,7 +22,7 @@ namespace ECommerceAgents.Shared.Agents;
 /// </remarks>
 public interface IEmbeddingProvider
 {
-    /// <summary>Embeds <paramref name="text"/> as a pgvector literal.</summary>
+    /// <summary>Embeds <paramref name="text"/> as a dense retrieval literal.</summary>
     Task<string> EmbedAsVectorLiteralAsync(string text, CancellationToken ct = default);
 }
 
@@ -87,7 +87,7 @@ public sealed class ReplayEmbeddingProvider : IEmbeddingProvider
         if (norm == 0d)
         {
             // Empty or punctuation-only input. A zero vector leaves cosine
-            // distance undefined and pgvector orders on NaN, so anchor it.
+            // distance undefined and dense retrieval orders on NaN, so anchor it.
             vector[0] = 1d;
             return vector;
         }

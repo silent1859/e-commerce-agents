@@ -1,25 +1,25 @@
-"""asyncpg connection pool management."""
+"""MySQL connection pool management."""
 
 from __future__ import annotations
 
-import asyncpg
+import ecommerce_db
 
 from shared.config import settings
 
-_pool: asyncpg.Pool | None = None
+_pool: ecommerce_db.Pool | None = None
 
 
 async def init_db_pool() -> None:
-    """Initialize the asyncpg connection pool. Call in agent lifespan startup."""
+    """Initialize the MySQL connection pool. Call in agent lifespan startup."""
     global _pool
-    _pool = await asyncpg.create_pool(
+    _pool = await ecommerce_db.create_pool(
         settings.DATABASE_URL,
         min_size=5,
         max_size=20,
     )
 
 
-def get_pool() -> asyncpg.Pool:
+def get_pool() -> ecommerce_db.Pool:
     """Get the connection pool. Raises if not initialized."""
     if _pool is None:
         raise RuntimeError("DB pool not initialized — call init_db_pool() first")

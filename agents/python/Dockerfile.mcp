@@ -19,7 +19,7 @@ FROM python:3.12-slim AS base
 
 # curl for healthcheck
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends gcc libpq-dev curl && \
+    apt-get install -y --no-install-recommends gcc curl && \
     rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -46,6 +46,7 @@ ARG MCP_PORT=9000
 # giving up the "source changes don't invalidate the deps layer" caching
 # trick — an acceptable tradeoff for a package this small.
 COPY pyproject.toml uv.lock ./
+COPY packages/db/ packages/db/
 COPY ${MCP_DIR} ${MCP_DIR}
 
 # Install only the target package + its deps (--package scopes the install).

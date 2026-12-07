@@ -21,14 +21,14 @@ namespace ECommerceAgents.Shared.Tests;
 /// call committed: the client that times out and tries again, which is the ordinary case
 /// rather than the exotic one.
 /// </remarks>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class IdempotencyGuardTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private IdempotencyGuard _guard = null!;
 
-    public IdempotencyGuardTests(PostgresFixture pg) => _pg = pg;
+    public IdempotencyGuardTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -141,7 +141,7 @@ public sealed class IdempotencyGuardTests : IAsyncLifetime
         runs.Should().Be(1, "a crashed reservation must not lock its own operation out permanently");
         Json(result).GetProperty("status").GetString().Should().Be("refunded");
         (await conn.ExecuteScalarAsync<string>(
-            "SELECT status FROM idempotency_keys WHERE key = @key", new { key })).Should().Be("completed");
+            "SELECT status FROM idempotency_keys WHERE `key` = @key", new { key })).Should().Be("completed");
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public sealed class IdempotencyGuardTests : IAsyncLifetime
         var key = $"{scope}:{digest}";
 
         await conn.ExecuteAsync(
-            @"INSERT INTO idempotency_keys (key, scope, status, created_at)
+            @"INSERT INTO idempotency_keys (`key`, scope, status, created_at)
               VALUES (@key, @scope, 'in_progress', NOW() - INTERVAL '5 minutes')",
             new { key, scope });
         return key;

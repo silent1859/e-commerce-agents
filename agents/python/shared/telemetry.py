@@ -8,7 +8,6 @@ Every agent calls `setup_telemetry(service_name)` in its lifespan to enable:
 
 Auto-instrumented (zero code in agents):
 - httpx → catches OpenAI API calls + inter-agent A2A calls
-- asyncpg → catches all DB queries with SQL text
 - FastAPI / Starlette → HTTP request/response spans
 - Python logging → bridges log statements with trace_id/span_id
 """
@@ -107,7 +106,6 @@ def _do_setup(service_name: str, service_version: str) -> None:
     # Auto-instrument libraries
     _instrument_openai()
     _instrument_httpx()
-    _instrument_asyncpg()
     _instrument_logging()
 
 
@@ -233,7 +231,6 @@ def agent_run_span(agent_name: str):
           invoke_agent product-discovery ← a2a_call_span (CLIENT, cross-process)
             invoke_agent product-discovery ← agent_run_span in specialist (INTERNAL)
               chat gpt-4.1              ← OpenAI instrumentor
-              asyncpg SELECT ...        ← DB query
     """
     if not settings.OTEL_ENABLED:
         yield None
@@ -424,13 +421,6 @@ def _instrument_httpx() -> None:
     except Exception:
         logger.warning("Failed to instrument httpx — LLM and A2A call spans may be missing")
 
-
-def _instrument_asyncpg() -> None:
-    try:
-        from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
-        AsyncPGInstrumentor().instrument()
-    except Exception:
-        logger.warning("Failed to instrument asyncpg — DB query spans may be missing")
 
 
 def _instrument_logging() -> None:

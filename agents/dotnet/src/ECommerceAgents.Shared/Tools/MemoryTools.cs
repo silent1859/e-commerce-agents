@@ -69,9 +69,8 @@ public sealed class MemoryTools(DatabasePool pool)
             return new { error = "User not found" };
         }
 
-        var memoryId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO agent_memories (user_id, category, content, importance)
-              VALUES (@userId, @category, @content, @importance) RETURNING id",
+        var memoryId = await conn.InsertAsync(@"INSERT INTO agent_memories (id, user_id, category, content, importance)
+              VALUES (@insertId, @userId, @category, @content, @importance)",
             new
             {
                 userId,
@@ -103,7 +102,7 @@ public sealed class MemoryTools(DatabasePool pool)
                WHERE u.email = @email
                  AND m.is_active
                  AND (m.expires_at IS NULL OR m.expires_at > NOW())
-                 AND (@category::text IS NULL OR m.category = @category)
+                 AND (@category IS NULL OR m.category = @category)
                ORDER BY m.importance DESC, m.created_at DESC
                LIMIT @limit",
             new

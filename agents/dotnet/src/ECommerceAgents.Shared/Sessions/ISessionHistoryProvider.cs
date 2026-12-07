@@ -5,7 +5,7 @@ namespace ECommerceAgents.Shared.Sessions;
 /// <c>agent_framework.Message</c>'s wire shape (role + text content)
 /// without requiring MAF types in every consumer — callers can round-
 /// trip the message through any of the three backends (InMemory, File,
-/// Postgres) with the same contract.
+/// MySql) with the same contract.
 /// </summary>
 public sealed record StoredMessage(string Role, string Content);
 
@@ -13,7 +13,7 @@ public sealed record StoredMessage(string Role, string Content);
 /// Conversation-history storage. Three implementations live in this
 /// namespace — <see cref="InMemorySessionHistoryProvider"/>,
 /// <see cref="FileSessionHistoryProvider"/>,
-/// <see cref="PostgresSessionHistoryProvider"/> — mirroring the Python
+/// <see cref="MySqlSessionHistoryProvider"/> — mirroring the Python
 /// providers in <c>shared/session.py</c>. Switch between them via
 /// <c>MAF_SESSION_BACKEND</c>.
 /// </summary>

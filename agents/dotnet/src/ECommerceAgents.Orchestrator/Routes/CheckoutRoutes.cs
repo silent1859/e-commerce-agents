@@ -273,11 +273,9 @@ public static class CheckoutRoutes
         string tracking = $"TRK-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
 
         // 12. Order
-        var orderId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO orders (user_id, status, total, shipping_address, billing_address,
+        var orderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address, billing_address,
                                   shipping_carrier, tracking_number, coupon_code, discount_amount)
-              VALUES (@uid, 'placed', @total, @ship::jsonb, @bill::jsonb, @carrier, @tracking, @coupon, @d)
-              RETURNING id",
+              VALUES (@insertId, @uid, 'placed', @total, @ship, @bill, @carrier, @tracking, @coupon, @d)",
             new
             {
                 uid = userId,

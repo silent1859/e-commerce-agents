@@ -11,10 +11,10 @@ using Xunit;
 
 namespace ECommerceAgents.Orchestrator.Tests;
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class CartCheckoutProfileTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string Email = "cart@example.com";
     private Guid _userId;
@@ -22,7 +22,7 @@ public sealed class CartCheckoutProfileTests : IAsyncLifetime
     private Guid _productBId;
     private Guid _warehouseId;
 
-    public CartCheckoutProfileTests(PostgresFixture pg) => _pg = pg;
+    public CartCheckoutProfileTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -35,11 +35,7 @@ public sealed class CartCheckoutProfileTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       cart_items, carts, messages, conversations,
-                       warehouse_inventory, warehouses, coupons, carriers,
-                       loyalty_tiers, reviews, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE cart_items; TRUNCATE TABLE carts; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE coupons; TRUNCATE TABLE carriers; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         await _pool.DisposeAsync();
     }
@@ -378,9 +374,8 @@ public sealed class CartCheckoutProfileTests : IAsyncLifetime
     {
         await using (var conn = await _pool.OpenAsync())
         {
-            var orderId = await conn.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO orders (user_id, status, total, shipping_address, shipping_carrier)
-                  VALUES (@u, 'delivered', 25, @a::jsonb, 'Standard Shipping') RETURNING id",
+            var orderId = await conn.InsertAsync(@"INSERT INTO orders (id, user_id, status, total, shipping_address, shipping_carrier)
+                  VALUES (@insertId, @u, 'delivered', 25, @a, 'Standard Shipping')",
                 new
                 {
                     u = _userId,
@@ -417,30 +412,19 @@ public sealed class CartCheckoutProfileTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE order_status_history, order_items, returns, orders,
-                       cart_items, carts, messages, conversations,
-                       warehouse_inventory, warehouses, coupons, carriers,
-                       loyalty_tiers, reviews, products, users
-              RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE order_status_history; TRUNCATE TABLE order_items; TRUNCATE TABLE returns; TRUNCATE TABLE orders; TRUNCATE TABLE cart_items; TRUNCATE TABLE carts; TRUNCATE TABLE messages; TRUNCATE TABLE conversations; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE coupons; TRUNCATE TABLE carriers; TRUNCATE TABLE loyalty_tiers; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        _userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role, total_spend)
-              VALUES (@email, 'x', 'Tester', 'customer', 0) RETURNING id",
+        _userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role, total_spend)
+              VALUES (@insertId, @email, 'x', 'Tester', 'customer', 0)",
             new { email = Email }
         );
 
-        _productAId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price, rating, review_count, is_active)
-              VALUES ('Widget A', 'Sample', 'Electronics', 'X', 100, 4.5, 1, TRUE) RETURNING id"
-        );
-        _productBId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price, rating, review_count, is_active)
-              VALUES ('Widget B', 'Sample', 'Electronics', 'X', 50, 4.0, 1, TRUE) RETURNING id"
-        );
-        _warehouseId = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO warehouses (name, location, region) VALUES ('East','Richmond,VA','east') RETURNING id"
-        );
+        _productAId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price, rating, review_count, is_active)
+              VALUES (@insertId, 'Widget A', 'Sample', 'Electronics', 'X', 100, 4.5, 1, TRUE)", new { });
+        _productBId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price, rating, review_count, is_active)
+              VALUES (@insertId, 'Widget B', 'Sample', 'Electronics', 'X', 50, 4.0, 1, TRUE)", new { });
+        _warehouseId = await conn.InsertAsync("INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'East','Richmond,VA','east')", new { });
         await conn.ExecuteAsync(
             @"INSERT INTO warehouse_inventory (warehouse_id, product_id, quantity)
               VALUES (@w, @a, 12), (@w, @b, 3)",
@@ -462,8 +446,8 @@ public sealed class CartCheckoutProfileTests : IAsyncLifetime
         await conn.ExecuteAsync(
             @"INSERT INTO coupons (code, description, discount_type, discount_value, min_spend,
                                    max_discount, usage_limit, times_used, valid_until, is_active)
-              VALUES ('SAVE10', '10% off', 'percentage', 10, 0, NULL, NULL, 0, NOW() + INTERVAL '30 days', TRUE),
-                     ('BIGSPEND', 'Min $500', 'percentage', 15, 500, NULL, NULL, 0, NOW() + INTERVAL '30 days', TRUE)"
+              VALUES ('SAVE10', '10% off', 'percentage', 10, 0, NULL, NULL, 0, NOW() + INTERVAL 30 DAY, TRUE),
+                     ('BIGSPEND', 'Min $500', 'percentage', 15, 500, NULL, NULL, 0, NOW() + INTERVAL 30 DAY, TRUE)"
         );
     }
 }

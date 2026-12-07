@@ -11,7 +11,7 @@ No live LLM. No mocked DB — always a real Postgres container.
 
 from __future__ import annotations
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 
@@ -33,14 +33,14 @@ from shared.tools.user_tools import get_purchase_history, get_user_profile
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     """Inject clean_db into shared.db so all tools' get_pool() calls work."""
     monkeypatch.setattr(shared_db, "_pool", clean_db)
     return clean_db
 
 
 @pytest_asyncio.fixture
-async def seeded_user(db_pool: asyncpg.Pool) -> dict:
+async def seeded_user(db_pool: ecommerce_db.Pool) -> dict:
     """Insert a bronze-tier customer and the three loyalty tier rows. Returns user record."""
     async with db_pool.acquire() as conn:
         # loyalty tiers (truncated by clean_db each test)
@@ -52,7 +52,7 @@ async def seeded_user(db_pool: asyncpg.Pool) -> dict:
             await conn.execute(
                 """INSERT INTO loyalty_tiers
                    (name, min_spend, discount_pct, free_shipping_threshold, priority_support)
-                   VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING""",
+                   VALUES ($1, $2, $3, $4, $5) ON DUPLICATE KEY UPDATE id=id""",
                 name,
                 min_spend,
                 discount,
@@ -60,10 +60,10 @@ async def seeded_user(db_pool: asyncpg.Pool) -> dict:
                 priority,
             )
 
-        row = await conn.fetchrow(
-            """INSERT INTO users (email, password_hash, name, role, loyalty_tier, total_spend)
-               VALUES ($1, 'hash', $2, 'customer', 'bronze', 0)
-               RETURNING id, email, name, role, loyalty_tier, total_spend""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO users (id, email, password_hash, name, role, loyalty_tier, total_spend)
+               VALUES ($1, $2, 'hash', $3, 'customer', 'bronze', 0)""",
+            "SELECT id, email, name, role, loyalty_tier, total_spend FROM users WHERE id = $1",
             "test@example.com",
             "Test User",
         )
@@ -71,7 +71,7 @@ async def seeded_user(db_pool: asyncpg.Pool) -> dict:
 
 
 @pytest_asyncio.fixture
-async def seeded_seller(db_pool: asyncpg.Pool) -> dict:
+async def seeded_seller(db_pool: ecommerce_db.Pool) -> dict:
     """Insert a seller user for role-enforcement tests."""
     async with db_pool.acquire() as conn:
         # loyalty tiers
@@ -81,31 +81,31 @@ async def seeded_seller(db_pool: asyncpg.Pool) -> dict:
             await conn.execute(
                 """INSERT INTO loyalty_tiers
                    (name, min_spend, discount_pct, free_shipping_threshold, priority_support)
-                   VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING""",
+                   VALUES ($1, $2, $3, $4, $5) ON DUPLICATE KEY UPDATE id=id""",
                 name,
                 min_spend,
                 discount,
                 free_ship,
                 priority,
             )
-        row = await conn.fetchrow(
-            """INSERT INTO users (email, password_hash, name, role, loyalty_tier, total_spend)
-               VALUES ($1, 'hash', 'Seller Co', 'seller', 'bronze', 0)
-               RETURNING id, email, role""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO users (id, email, password_hash, name, role, loyalty_tier, total_spend)
+               VALUES ($1, $2, 'hash', 'Seller Co', 'seller', 'bronze', 0)""",
+            "SELECT id, email, role FROM users WHERE id = $1",
             "seller@example.com",
         )
         return dict(row)
 
 
 @pytest_asyncio.fixture
-async def seeded_product(db_pool: asyncpg.Pool, seeded_seller: dict) -> dict:
+async def seeded_product(db_pool: ecommerce_db.Pool, seeded_seller: dict) -> dict:
     """Insert a product owned by seeded_seller."""
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
+        row = await conn.insert_and_fetch(
             """INSERT INTO products
-               (name, description, category, brand, price, seller_id, is_active)
-               VALUES ('Test Widget', 'A test product', 'Electronics', 'Acme', 49.99, $1, TRUE)
-               RETURNING id, name, price""",
+               (id, name, description, category, brand, price, seller_id, is_active)
+               VALUES ($1, 'Test Widget', 'A test product', 'Electronics', 'Acme', 49.99, $2, TRUE)""",
+            "SELECT id, name, price FROM products WHERE id = $1",
             seeded_seller["id"],
         )
         return dict(row)
@@ -143,7 +143,7 @@ async def test_calculate_loyalty_discount_no_context_returns_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_store_memory_no_context_returns_error(db_pool: asyncpg.Pool) -> None:
+async def test_store_memory_no_context_returns_error(db_pool: ecommerce_db.Pool) -> None:
     # memory_tools calls get_pool() before the email guard, so a pool must be set.
     current_user_email.set("")
     result = await store_memory(category="preference", content="test")
@@ -151,7 +151,7 @@ async def test_store_memory_no_context_returns_error(db_pool: asyncpg.Pool) -> N
 
 
 @pytest.mark.asyncio
-async def test_recall_memories_no_context_returns_error(db_pool: asyncpg.Pool) -> None:
+async def test_recall_memories_no_context_returns_error(db_pool: ecommerce_db.Pool) -> None:
     current_user_email.set("")
     result = await recall_memories()
     assert len(result) == 1 and result[0].get("error") == "No authenticated user"
@@ -171,7 +171,7 @@ async def test_get_user_profile_returns_user_data(seeded_user: dict) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_user_profile_unknown_user(db_pool: asyncpg.Pool) -> None:
+async def test_get_user_profile_unknown_user(db_pool: ecommerce_db.Pool) -> None:
     # loyalty tiers needed for the JOIN even though user won't be found
     current_user_email.set("nobody@example.com")
     result = await get_user_profile()
@@ -204,7 +204,7 @@ async def test_calculate_loyalty_discount_bronze_no_discount(seeded_user: dict) 
 
 
 @pytest.mark.asyncio
-async def test_check_stock_unknown_product_returns_empty(db_pool: asyncpg.Pool) -> None:
+async def test_check_stock_unknown_product_returns_empty(db_pool: ecommerce_db.Pool) -> None:
     import uuid as _uuid
 
     result = await check_stock(product_id=str(_uuid.uuid4()))
@@ -213,10 +213,11 @@ async def test_check_stock_unknown_product_returns_empty(db_pool: asyncpg.Pool) 
 
 
 @pytest.mark.asyncio
-async def test_check_stock_returns_warehouse_data(db_pool: asyncpg.Pool, seeded_product: dict) -> None:
+async def test_check_stock_returns_warehouse_data(db_pool: ecommerce_db.Pool, seeded_product: dict) -> None:
     async with db_pool.acquire() as conn:
-        wh = await conn.fetchrow(
-            "INSERT INTO warehouses (name, location, region) VALUES ('East', 'VA', 'east') RETURNING id"
+        wh = await conn.insert_and_fetch(
+            "INSERT INTO warehouses (id, name, location, region) VALUES ($1, 'East', 'VA', 'east')",
+            "SELECT id FROM warehouses WHERE id = $1"
         )
         await conn.execute(
             """INSERT INTO warehouse_inventory
@@ -232,7 +233,7 @@ async def test_check_stock_returns_warehouse_data(db_pool: asyncpg.Pool, seeded_
 
 
 @pytest.mark.asyncio
-async def test_get_price_history_unknown_product(db_pool: asyncpg.Pool) -> None:
+async def test_get_price_history_unknown_product(db_pool: ecommerce_db.Pool) -> None:
     import uuid as _uuid
 
     result = await get_price_history(product_id=str(_uuid.uuid4()))

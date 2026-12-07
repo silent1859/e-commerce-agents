@@ -104,9 +104,9 @@ public static class RunsRoutes
                 {
                     id = ((Guid)hitl.id).ToString(),
                     status = (string)hitl.status,
-                    // Npgsql hands JSONB back as a raw string with no codec
+                    // MySqlConnector hands JSON back as a raw string with no codec
                     // registered, so these are re-parsed rather than passed
-                    // through — the same guard every other JSONB read here uses.
+                    // through — the same guard every other JSON read here uses.
                     payload = ParseJsonOrNull(hitl.payload),
                     response = ParseJsonOrNull(hitl.response),
                     created_at = ((DateTime)hitl.created_at).ToString("o"),

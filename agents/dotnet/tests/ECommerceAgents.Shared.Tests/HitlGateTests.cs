@@ -14,19 +14,19 @@ namespace ECommerceAgents.Shared.Tests;
 /// approval moved into (issue #17, piece 2 of 3), replacing
 /// <c>HitlApprovalMiddleware.GuardAsync</c>'s call-site-wrapper design.
 /// Exercises <see cref="HitlGate.TryGateAsync"/> directly against a real
-/// Postgres testcontainer, the same "never mock the DB" convention
+/// MySql testcontainer, the same "never mock the DB" convention
 /// <c>OrderToolsTests</c>/<c>InventoryToolsTests</c> already follow —
 /// gating no longer happens inside those tools' own method bodies, so
 /// this is where the gate itself gets covered now.
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class HitlGateTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private const string Email = "gatekeeper@example.com";
 
-    public HitlGateTests(PostgresFixture pg) => _pg = pg;
+    public HitlGateTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -34,7 +34,7 @@ public sealed class HitlGateTests : IAsyncLifetime
         _pool = new DatabasePool(settings);
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "INSERT INTO users (email, password_hash, name, role) VALUES (@email, 'x', 'Gatekeeper', 'customer') ON CONFLICT DO NOTHING",
+            "INSERT INTO users (email, password_hash, name, role) VALUES (@email, 'x', 'Gatekeeper', 'customer') ON DUPLICATE KEY UPDATE id=id",
             new { email = Email }
         );
     }
@@ -42,7 +42,7 @@ public sealed class HitlGateTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await using var conn = await _pool.OpenAsync();
-        await conn.ExecuteAsync("TRUNCATE tool_approval_requests, users RESTART IDENTITY CASCADE");
+        await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE tool_approval_requests; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1");
         await _pool.DisposeAsync();
     }
 
@@ -118,13 +118,13 @@ public sealed class HitlGateTests : IAsyncLifetime
     {
         // Fail-closed regression (a real bug the call-site wrapper this
         // replaced had — it failed open on a DB error, contradicting
-        // Python's own hitl.py). Point at an unreachable Postgres instance
+        // Python's own hitl.py). Point at an unreachable MySql instance
         // so the INSERT genuinely throws, then assert the gate still
         // returns a non-null short-circuit result rather than null (which
         // would let the caller fall through and execute the gated tool
         // unapproved).
         RequestContext.CurrentUserEmail = Email;
-        var brokenSettings = new AgentSettings { DatabaseUrl = "postgresql://nouser:nopass@localhost:1/nonexistent" };
+        var brokenSettings = new AgentSettings { DatabaseUrl = "mysql://nouser:nopass@localhost:1/nonexistent" };
         var brokenPool = new DatabasePool(brokenSettings);
         var gate = new HitlGate(brokenPool, new AgentSettings { HitlEnabled = true });
 

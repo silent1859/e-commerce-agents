@@ -5,7 +5,7 @@ client did not, so ``get_embeddings_client()`` fell through to the OpenAI
 branch and raised ``OPENAI_API_KEY is required when LLM_PROVIDER=openai``.
 MAF catches that and hands the model an error result, so the agent quietly
 answered from ``search_products`` instead — and since CI's eval smoke job runs
-entirely in replay mode, **pgvector semantic search was never exercised by any
+entirely in replay mode, **dense retrieval semantic search was never exercised by any
 CI run**, while product-discovery still scored 92% with it dead.
 
 The technique is a hashing vectorizer (feature hashing): tokens are hashed into
@@ -14,7 +14,7 @@ land close together under cosine distance, so nearest-neighbour search returns
 genuinely related rows rather than noise.
 
 **What this is and is not.** It is a real vector index exercised by real
-pgvector queries, deterministic, free, and offline — which is exactly what the
+dense retrieval queries, deterministic, free, and offline — which is exactly what the
 deterministic gate needs. It is *not* a semantic model: it has no notion of
 synonymy, so "cans for hearing" will not find "headphones". It tests that the
 retrieval path works, not that retrieval is smart. Recording real vectors as
@@ -81,7 +81,7 @@ def embed_text(text: str) -> list[float]:
     norm = math.sqrt(sum(v * v for v in vector))
     if norm == 0.0:
         # Empty or punctuation-only input. A zero vector makes cosine distance
-        # undefined and pgvector returns NaN ordering, so anchor it instead.
+        # undefined and dense retrieval returns NaN ordering, so anchor it instead.
         vector[0] = 1.0
         return vector
     return [v / norm for v in vector]

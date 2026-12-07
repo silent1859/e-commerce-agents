@@ -9,19 +9,19 @@ using Xunit;
 
 namespace ECommerceAgents.ReviewSentiment.Tests;
 
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class ReviewToolsTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private ReviewTools _tools = null!;
     private Guid _productAId;
     private Guid _productBId;
 
-    public ReviewToolsTests(PostgresFixture pg) => _pg = pg;
+    public ReviewToolsTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -37,7 +37,7 @@ public sealed class ReviewToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE reviews, products, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
         RequestContext.CurrentUserRole = "";
         await _pool.DisposeAsync();
@@ -266,34 +266,25 @@ public sealed class ReviewToolsTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            "TRUNCATE reviews, products, users RESTART IDENTITY CASCADE"
+            "SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE reviews; TRUNCATE TABLE products; TRUNCATE TABLE users; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        var userId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO users (email, password_hash, name, role)
-              VALUES ('reviewer@example.com', 'x', 'Reviewer', 'customer')
-              RETURNING id"
-        );
-        _productAId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price, rating, review_count)
-              VALUES ('Headphones', 'Sample', 'Electronics', 'X', 200, 4.6, 5)
-              RETURNING id"
-        );
-        _productBId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price, rating, review_count)
-              VALUES ('Speaker',    'Sample', 'Electronics', 'Y', 150, 3.0, 2)
-              RETURNING id"
-        );
+        var userId = await conn.InsertAsync(@"INSERT INTO users (id, email, password_hash, name, role)
+              VALUES (@insertId, 'reviewer@example.com', 'x', 'Reviewer', 'customer')", new { });
+        _productAId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price, rating, review_count)
+              VALUES (@insertId, 'Headphones', 'Sample', 'Electronics', 'X', 200, 4.6, 5)", new { });
+        _productBId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price, rating, review_count)
+              VALUES (@insertId, 'Speaker',    'Sample', 'Electronics', 'Y', 150, 3.0, 2)", new { });
 
         // Five reviews for product A — mix of ratings + keywords for sentiment.
         await conn.ExecuteAsync(
             @"INSERT INTO reviews (product_id, user_id, rating, title, body, verified_purchase, helpful_count, created_at)
               VALUES
-                (@a, @u, 5, 'Excellent quality',  'These are amazing and great quality, worth every penny.', TRUE, 10, NOW() - INTERVAL '5 days'),
-                (@a, @u, 5, 'Love them',          'Excellent sound, perfect comfort.',                        TRUE, 7,  NOW() - INTERVAL '4 days'),
-                (@a, @u, 4, 'Pretty good',        'Comfortable and worth it.',                                TRUE, 3,  NOW() - INTERVAL '3 days'),
-                (@a, @u, 2, 'Disappointed',       'Cheap feel, broken after a month.',                        FALSE, 4, NOW() - INTERVAL '2 days'),
-                (@a, @u, 1, 'Terrible',           'Defective unit, waste of money.',                          FALSE, 1, NOW() - INTERVAL '1 day')",
+                (@a, @u, 5, 'Excellent quality',  'These are amazing and great quality, worth every penny.', TRUE, 10, NOW() - INTERVAL 5 DAY),
+                (@a, @u, 5, 'Love them',          'Excellent sound, perfect comfort.',                        TRUE, 7,  NOW() - INTERVAL 4 DAY),
+                (@a, @u, 4, 'Pretty good',        'Comfortable and worth it.',                                TRUE, 3,  NOW() - INTERVAL 3 DAY),
+                (@a, @u, 2, 'Disappointed',       'Cheap feel, broken after a month.',                        FALSE, 4, NOW() - INTERVAL 2 DAY),
+                (@a, @u, 1, 'Terrible',           'Defective unit, waste of money.',                          FALSE, 1, NOW() - INTERVAL 1 DAY)",
             new { a = _productAId, u = userId }
         );
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def _db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     """Inject clean_db into shared.db so the grants' get_pool() calls work
     (they use the repo-standard global pool, same as every other tool)."""
     monkeypatch.setattr(shared_db, "_pool", clean_db)
@@ -34,7 +34,7 @@ async def _seed_user(pool, email="alice@example.com", password="correct-horse", 
     await pool.execute(
         """INSERT INTO users (email, password_hash, name, role, is_active)
            VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash""",
+           ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash)""",
         email,
         hash_password(password),
         "Alice Test",
@@ -53,7 +53,7 @@ async def _seed_client(pool, client_id="test-client", secret="s3cr3t", scopes=No
         """INSERT INTO oauth_clients
                (client_id, client_secret_hash, client_name, allowed_grant_types, allowed_scopes, allowed_audiences)
            VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (client_id) DO UPDATE SET client_secret_hash = EXCLUDED.client_secret_hash""",
+           ON DUPLICATE KEY UPDATE client_secret_hash = VALUES(client_secret_hash)""",
         client_id,
         secret_hash,
         client_id,
@@ -149,7 +149,7 @@ class TestRefreshTokenGrant:
         raw_token = "a-real-refresh-token-value"
         await clean_db.execute(
             """INSERT INTO oauth_tokens (client_id, subject, token_type, token_hash, scope, expires_at)
-               VALUES ($1, $2, 'refresh_token', $3, $4, NOW() + INTERVAL '7 days')""",
+               VALUES ($1, $2, 'refresh_token', $3, $4, NOW() + INTERVAL 7 DAY)""",
             "c-refresh",
             "erin@example.com",
             hash_token(raw_token),
@@ -167,7 +167,7 @@ class TestRefreshTokenGrant:
         await _seed_client(clean_db, client_id="c-expired")
         await clean_db.execute(
             """INSERT INTO oauth_tokens (client_id, subject, token_type, token_hash, scope, expires_at)
-               VALUES ($1, $2, 'refresh_token', $3, $4, NOW() - INTERVAL '1 hour')""",
+               VALUES ($1, $2, 'refresh_token', $3, $4, NOW() - INTERVAL 1 HOUR)""",
             "c-expired",
             "frank@example.com",
             hash_token(raw_token),
@@ -183,7 +183,7 @@ class TestRefreshTokenGrant:
         await _seed_client(clean_db, client_id="c-revoked")
         await clean_db.execute(
             """INSERT INTO oauth_tokens (client_id, subject, token_type, token_hash, scope, expires_at, revoked)
-               VALUES ($1, $2, 'refresh_token', $3, $4, NOW() + INTERVAL '7 days', TRUE)""",
+               VALUES ($1, $2, 'refresh_token', $3, $4, NOW() + INTERVAL 7 DAY, TRUE)""",
             "c-revoked",
             "grace@example.com",
             hash_token(raw_token),

@@ -8,27 +8,27 @@ using Xunit;
 
 namespace ECommerceAgents.Mcp.Tests;
 
-[CollectionDefinition(nameof(LocalPostgresCollection))]
-public sealed class LocalPostgresCollection : ICollectionFixture<PostgresFixture> { }
+[CollectionDefinition(nameof(LocalMySqlCollection))]
+public sealed class LocalMySqlCollection : ICollectionFixture<MySqlFixture> { }
 
 /// <summary>
-/// Tests the three MCP tool handlers against a real Postgres
+/// Tests the three MCP tool handlers against a real MySql
 /// testcontainer. The handlers are exposed as public static methods on
 /// <see cref="McpTools"/> so we don't need a live MCP client — the
 /// behaviour we care about lives in the SQL + shape mapping, same as
 /// calling any other typed method (the SDK's own job is dispatching a
 /// JSON-RPC call to this exact method, covered by McpProtocolTests instead).
 /// </summary>
-[Collection(nameof(LocalPostgresCollection))]
+[Collection(nameof(LocalMySqlCollection))]
 public sealed class McpToolTests : IAsyncLifetime
 {
-    private readonly PostgresFixture _pg;
+    private readonly MySqlFixture _pg;
     private DatabasePool _pool = null!;
     private Guid _productId;
     private Guid _warehouseEast;
     private Guid _warehouseWest;
 
-    public McpToolTests(PostgresFixture pg) => _pg = pg;
+    public McpToolTests(MySqlFixture pg) => _pg = pg;
 
     public async Task InitializeAsync()
     {
@@ -41,8 +41,7 @@ public sealed class McpToolTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE shipping_rates, carriers, warehouse_inventory,
-                       warehouses, products RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE shipping_rates; TRUNCATE TABLE carriers; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE products; SET FOREIGN_KEY_CHECKS=1"
         );
         await _pool.DisposeAsync();
     }
@@ -132,30 +131,20 @@ public sealed class McpToolTests : IAsyncLifetime
     {
         await using var conn = await _pool.OpenAsync();
         await conn.ExecuteAsync(
-            @"TRUNCATE shipping_rates, carriers, warehouse_inventory,
-                       warehouses, products RESTART IDENTITY CASCADE"
+            @"SET FOREIGN_KEY_CHECKS=0; TRUNCATE TABLE shipping_rates; TRUNCATE TABLE carriers; TRUNCATE TABLE warehouse_inventory; TRUNCATE TABLE warehouses; TRUNCATE TABLE products; SET FOREIGN_KEY_CHECKS=1"
         );
 
-        _productId = await conn.ExecuteScalarAsync<Guid>(
-            @"INSERT INTO products (name, description, category, brand, price)
-              VALUES ('Headphones', 'Sample', 'Electronics', 'X', 200)
-              RETURNING id"
-        );
-        _warehouseEast = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO warehouses (name, location, region) VALUES ('East', 'Richmond, VA', 'east') RETURNING id"
-        );
-        _warehouseWest = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO warehouses (name, location, region) VALUES ('West', 'San Jose, CA', 'west') RETURNING id"
-        );
+        _productId = await conn.InsertAsync(@"INSERT INTO products (id, name, description, category, brand, price)
+              VALUES (@insertId, 'Headphones', 'Sample', 'Electronics', 'X', 200)", new { });
+        _warehouseEast = await conn.InsertAsync("INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'East', 'Richmond, VA', 'east')", new { });
+        _warehouseWest = await conn.InsertAsync("INSERT INTO warehouses (id, name, location, region) VALUES (@insertId, 'West', 'San Jose, CA', 'west')", new { });
         await conn.ExecuteAsync(
             @"INSERT INTO warehouse_inventory (warehouse_id, product_id, quantity, reorder_threshold)
               VALUES (@east, @pid, 12, 10), (@west, @pid, 5, 10)",
             new { east = _warehouseEast, west = _warehouseWest, pid = _productId }
         );
 
-        var std = await conn.ExecuteScalarAsync<Guid>(
-            "INSERT INTO carriers (name, speed_tier, base_rate) VALUES ('Standard', 'standard', 5) RETURNING id"
-        );
+        var std = await conn.InsertAsync("INSERT INTO carriers (id, name, speed_tier, base_rate) VALUES (@insertId, 'Standard', 'standard', 5)", new { });
         await conn.ExecuteAsync(
             @"INSERT INTO shipping_rates
                 (carrier_id, region_from, region_to, price, estimated_days_min, estimated_days_max)

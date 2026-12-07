@@ -19,7 +19,7 @@ Part of the [E-Commerce Agents](../../../../README.md) platform.
 ## Requirements
 
 - Python 3.12+
-- PostgreSQL 16+ with the e-commerce schema loaded (see [docker/postgres/init.sql](../../docker/postgres/init.sql))
+- PostgreSQL 16+ with the e-commerce schema loaded (see [docker/mysql/init.sql](../../docker/mysql/init.sql))
 
 ## Install
 
@@ -49,7 +49,7 @@ uv run python -m ecommerce_mcp_inventory.server
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DATABASE_URL` | `postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents` | PostgreSQL connection string |
+| `DATABASE_URL` | `mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents` | PostgreSQL connection string |
 | `PORT` | `9001` | Port for the HTTP server (console script only) |
 
 ## Inspect with MCP Inspector
@@ -85,7 +85,7 @@ mcp_inventory = MCPStreamableHTTPTool(
     "ecommerce-inventory": {
       "command": "ecommerce-mcp-inventory",
       "env": {
-        "DATABASE_URL": "postgresql://..."
+        "DATABASE_URL": "mysql://..."
       }
     }
   }

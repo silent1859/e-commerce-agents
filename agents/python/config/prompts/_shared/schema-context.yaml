@@ -7,7 +7,7 @@ user: |
 
 order: |
   ## 数据库：订单与退货
-  - **orders**：id（UUID）、user_id（外键 -> users）、status、total、shipping_address（JSONB：street/city/state/zip/country）、shipping_carrier、tracking_number、coupon_code、discount_amount、created_at。
+  - **orders**：id（UUID）、user_id（外键 -> users）、status、total、shipping_address（JSON：street/city/state/zip/country）、shipping_carrier、tracking_number、coupon_code、discount_amount、created_at。
     - 状态流程：placed -> confirmed -> shipped -> out_for_delivery -> delivered。
     - 其他状态：cancelled（从 placed/confirmed 进入），returned（从 delivered 进入）。
   - **order_items**：order_id（外键 -> orders）、product_id（外键 -> products）、quantity、unit_price、subtotal。
@@ -19,9 +19,9 @@ order: |
 
 product: |
   ## 数据库：商品
-  - **products**：id（UUID）、name、description、category、brand、price、original_price、image_url、rating（1.0～5.0）、review_count、specs（JSONB）、is_active、created_at。
+  - **products**：id（UUID）、name、description、category、brand、price、original_price、image_url、rating（1.0～5.0）、review_count、specs（JSON）、is_active、created_at。
     - 类别值：Electronics、Clothing、Home、Sports、Books。
-    - specs JSONB 按类别变化，例如 Electronics 包含 battery、weight、connectivity；Clothing 包含 material、fit。
+    - specs JSON 按类别变化，例如 Electronics 包含 battery、weight、connectivity；Clothing 包含 material、fit。
     - original_price > price 时表示正在促销。
   - **product_embeddings**：product_id（外键 -> products）、embedding（1536 维向量），用于语义搜索。
   - **price_history**：product_id（外键 -> products）、price、recorded_at，保存 90 天的每日价格。
@@ -43,9 +43,9 @@ pricing: |
     - 优惠类型：percentage（例如优惠 10%）、fixed（例如减 $25）。
     - applicable_categories 为 NULL 时适用于全部类别，也可为 {Electronics,Home} 等数组。
     - user_specific_email 为 NULL 时适用于任意用户，否则为指定邮箱的专属优惠券。
-  - **promotions**：name、type、rules（JSONB）、start_date、end_date、is_active。
+  - **promotions**：name、type、rules（JSON）、start_date、end_date、is_active。
     - 类型：bundle（多商品组合优惠）、buy_x_get_y（数量优惠）、flash_sale（整类商品限时优惠）。
-    - rules JSONB 按类型变化：bundle 包含 {products: [...], discount_pct: N}，buy_x_get_y 包含 {category, min_quantity, discount_pct}。
+    - rules JSON 按类型变化：bundle 包含 {products: [...], discount_pct: N}，buy_x_get_y 包含 {category, min_quantity, discount_pct}。
   - **loyalty_tiers**：name、min_spend、discount_pct、free_shipping_threshold、priority_support。
     - bronze：消费 $0 起，无折扣。
     - silver：消费 $1000 起，优惠 5%，订单满 $75 包邮。

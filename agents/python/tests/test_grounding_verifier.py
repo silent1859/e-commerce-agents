@@ -6,7 +6,7 @@ container (see tests/conftest.py). Ledger-tier tests need no DB at all.
 
 from __future__ import annotations
 
-import asyncpg
+import ecommerce_db
 import pytest
 import pytest_asyncio
 
@@ -26,28 +26,28 @@ _NOT_A_UUID = "sony-wh1000xm5-001"
 
 
 @pytest_asyncio.fixture
-async def db_pool(clean_db: asyncpg.Pool) -> asyncpg.Pool:
+async def db_pool(clean_db: ecommerce_db.Pool) -> ecommerce_db.Pool:
     return clean_db
 
 
 @pytest_asyncio.fixture
-async def seeded_product(db_pool: asyncpg.Pool) -> dict:
+async def seeded_product(db_pool: ecommerce_db.Pool) -> dict:
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO products (name, description, category, brand, price, is_active)
-               VALUES ('Widget', 'A widget', 'Electronics', 'Acme', 49.99, TRUE)
-               RETURNING id, name, price""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO products (id, name, description, category, brand, price, is_active)
+               VALUES ($1, 'Widget', 'A widget', 'Electronics', 'Acme', 49.99, TRUE)""",
+            "SELECT id, name, price FROM products WHERE id = $1",
         )
         return dict(row)
 
 
 @pytest_asyncio.fixture
-async def seeded_order(db_pool: asyncpg.Pool) -> dict:
+async def seeded_order(db_pool: ecommerce_db.Pool) -> dict:
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO orders (status, total, shipping_address)
-               VALUES ('shipped', 129.50, '{"city": "Metropolis"}'::jsonb)
-               RETURNING id, status, total""",
+        row = await conn.insert_and_fetch(
+            """INSERT INTO orders (id, status, total, shipping_address)
+               VALUES ($1, 'shipped', 129.50, '{"city": "Metropolis"}')""",
+            "SELECT id, status, total FROM orders WHERE id = $1",
         )
         return dict(row)
 
@@ -128,7 +128,7 @@ async def test_unresolved_claim_without_pool_is_unverifiable_not_not_found() -> 
 
 
 @pytest.mark.asyncio
-async def test_product_verified_against_real_db(db_pool: asyncpg.Pool, seeded_product: dict) -> None:
+async def test_product_verified_against_real_db(db_pool: ecommerce_db.Pool, seeded_product: dict) -> None:
     claims = ExtractedClaims(products=[
         ProductClaim(id=str(seeded_product["id"]), name="Widget", price=49.99, image_url=None),
     ])
@@ -138,7 +138,7 @@ async def test_product_verified_against_real_db(db_pool: asyncpg.Pool, seeded_pr
 
 
 @pytest.mark.asyncio
-async def test_product_price_mismatch_against_real_db(db_pool: asyncpg.Pool, seeded_product: dict) -> None:
+async def test_product_price_mismatch_against_real_db(db_pool: ecommerce_db.Pool, seeded_product: dict) -> None:
     claims = ExtractedClaims(products=[
         ProductClaim(id=str(seeded_product["id"]), name="Widget", price=1.0, image_url=None),
     ])
@@ -149,7 +149,7 @@ async def test_product_price_mismatch_against_real_db(db_pool: asyncpg.Pool, see
 
 
 @pytest.mark.asyncio
-async def test_fabricated_product_id_is_not_found(db_pool: asyncpg.Pool) -> None:
+async def test_fabricated_product_id_is_not_found(db_pool: ecommerce_db.Pool) -> None:
     claims = ExtractedClaims(products=[
         ProductClaim(id=_MISSING_ID, name="Ghost", price=1.0, image_url=None),
     ])
@@ -158,7 +158,7 @@ async def test_fabricated_product_id_is_not_found(db_pool: asyncpg.Pool) -> None
 
 
 @pytest.mark.asyncio
-async def test_non_uuid_id_is_not_found_without_a_db_round_trip(db_pool: asyncpg.Pool) -> None:
+async def test_non_uuid_id_is_not_found_without_a_db_round_trip(db_pool: ecommerce_db.Pool) -> None:
     # A slug like "sony-wh1000xm5-001" is exactly grounding-rules.yaml's
     # documented example of a fabricated id — must fail fast, not crash on
     # an invalid ::uuid[] cast.
@@ -170,7 +170,7 @@ async def test_non_uuid_id_is_not_found_without_a_db_round_trip(db_pool: asyncpg
 
 
 @pytest.mark.asyncio
-async def test_order_verified_against_real_db(db_pool: asyncpg.Pool, seeded_order: dict) -> None:
+async def test_order_verified_against_real_db(db_pool: ecommerce_db.Pool, seeded_order: dict) -> None:
     claims = ExtractedClaims(orders=[
         OrderClaim(id=str(seeded_order["id"]), status="shipped", total=129.50, tracking=None),
     ])
@@ -180,7 +180,7 @@ async def test_order_verified_against_real_db(db_pool: asyncpg.Pool, seeded_orde
 
 @pytest.mark.asyncio
 async def test_bare_id_verified_if_it_exists_as_either_product_or_order(
-    db_pool: asyncpg.Pool, seeded_order: dict,
+    db_pool: ecommerce_db.Pool, seeded_order: dict,
 ) -> None:
     claims = ExtractedClaims(bare_ids=[BareIdClaim(id=str(seeded_order["id"]))])
     report = await verify_claims(claims, None, db_pool)
@@ -188,7 +188,7 @@ async def test_bare_id_verified_if_it_exists_as_either_product_or_order(
 
 
 @pytest.mark.asyncio
-async def test_bare_id_not_found_when_it_matches_nothing(db_pool: asyncpg.Pool) -> None:
+async def test_bare_id_not_found_when_it_matches_nothing(db_pool: ecommerce_db.Pool) -> None:
     claims = ExtractedClaims(bare_ids=[BareIdClaim(id=_MISSING_ID)])
     report = await verify_claims(claims, None, db_pool)
     assert report.verdicts[0].status == "not_found"
@@ -196,7 +196,7 @@ async def test_bare_id_not_found_when_it_matches_nothing(db_pool: asyncpg.Pool) 
 
 @pytest.mark.asyncio
 async def test_ledger_match_skips_db_round_trip(
-    db_pool: asyncpg.Pool, seeded_product: dict,
+    db_pool: ecommerce_db.Pool, seeded_product: dict,
 ) -> None:
     # Real product in the DB, but also present in the ledger with a
     # DIFFERENT price — the ledger tier must win (cheaper, checked first)

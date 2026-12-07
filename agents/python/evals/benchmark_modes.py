@@ -40,14 +40,14 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-import asyncpg
+import ecommerce_db
 import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 ORCH_URL = os.environ.get("ORCH_URL", "http://localhost:8080")
-DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents")
+DATABASE_URL = os.environ.get("DATABASE_URL", "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents")
 DEMO_USER = os.environ.get("BENCH_USER", "alice.johnson@gmail.com")
 DEMO_PASS = os.environ.get("BENCH_PASS", "customer123")
 
@@ -90,7 +90,7 @@ async def login(client: httpx.AsyncClient) -> str:
     return token
 
 
-async def usage_totals(pool: asyncpg.Pool) -> tuple[int, int]:
+async def usage_totals(pool: ecommerce_db.Pool) -> tuple[int, int]:
     row = await pool.fetchrow(
         "SELECT COALESCE(SUM(tokens_in), 0) AS ti, COALESCE(SUM(tokens_out), 0) AS to_ FROM usage_logs"
     )
@@ -98,7 +98,7 @@ async def usage_totals(pool: asyncpg.Pool) -> tuple[int, int]:
 
 
 async def run_once(
-    client: httpx.AsyncClient, pool: asyncpg.Pool, token: str, mode: str, prompt: dict[str, str], rep: int
+    client: httpx.AsyncClient, pool: ecommerce_db.Pool, token: str, mode: str, prompt: dict[str, str], rep: int
 ) -> RunResult:
     before_in, before_out = await usage_totals(pool)
     started = time.perf_counter()
@@ -208,7 +208,7 @@ async def main_async(args: argparse.Namespace) -> int:
                 print(f"  would run [{mode}] {prompt['id']}")
         return 0
 
-    pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=2)
+    pool = await ecommerce_db.create_pool(DATABASE_URL, min_size=1, max_size=2)
     assert pool is not None
     results: list[RunResult] = []
     async with httpx.AsyncClient() as client:

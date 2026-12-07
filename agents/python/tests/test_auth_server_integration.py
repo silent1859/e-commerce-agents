@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 
-import asyncpg
+import ecommerce_db
 import httpx
 import pytest
 import pytest_asyncio
@@ -31,7 +31,7 @@ ISSUER = "http://test-auth-server"
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _db_pool(clean_db: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch) -> asyncpg.Pool:
+async def _db_pool(clean_db: ecommerce_db.Pool, monkeypatch: pytest.MonkeyPatch) -> ecommerce_db.Pool:
     """Inject clean_db into shared.db — the grant classes' authenticate_user
     etc. use the repo-standard global get_pool(), not a passed-in pool."""
     monkeypatch.setattr(shared_db, "_pool", clean_db)
@@ -58,10 +58,10 @@ async def _seed_client(pool, client_id, secret, grants, scopes, audiences):
 
 
 async def _seed_user(pool, email, password, role="customer") -> str:
-    row = await pool.fetchrow(
-        """INSERT INTO users (email, password_hash, name, role, is_active)
-           VALUES ($1, $2, $3, $4, TRUE)
-           RETURNING id""",
+    row = await pool.insert_and_fetch(
+        """INSERT INTO users (id, email, password_hash, name, role, is_active)
+           VALUES ($1, $2, $3, $4, $5, TRUE)""",
+        "SELECT id FROM users WHERE id = $1",
         email,
         hash_password(password),
         "Test User",

@@ -15,7 +15,7 @@ public sealed record AgentSettings
 {
     // ── Database ────────────────────────────────────────────────
     public string DatabaseUrl { get; init; } =
-        "postgresql://ecommerce:ecommerce_secret@localhost:5432/ecommerce_agents";
+        "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents";
 
     // ── Redis ───────────────────────────────────────────────────
     public string RedisUrl { get; init; } = "redis://localhost:6379";
@@ -99,6 +99,8 @@ public sealed record AgentSettings
 
     /// <summary>USD ceiling for a single agent run; null disables the ceiling.</summary>
     public double? CostBudgetUsdPerRun { get; init; }
+    public string EmbeddingBaseUrl { get; init; } = "";
+    public string EmbeddingApiKey { get; init; } = "";
     public string EmbeddingModel { get; init; } = "text-embedding-3-small";
     public string OpenAiApiKey { get; init; } = "";
 
@@ -222,9 +224,9 @@ public sealed record AgentSettings
     public string LogLevel { get; init; } = "INFO";
 
     // ── MAF v1 feature flags (all optional, safe defaults) ──────
-    public string MafSessionBackend { get; init; } = "postgres";
+    public string MafSessionBackend { get; init; } = "mysql";
     public string MafSessionDir { get; init; } = "./.sessions";
-    public string MafCheckpointBackend { get; init; } = "postgres";
+    public string MafCheckpointBackend { get; init; } = "mysql";
     public string MafCheckpointDir { get; init; } = "./.checkpoints";
     public double ReturnHitlThreshold { get; init; } = 500.0;
     public bool HandoffAutonomousMode { get; init; } = true;
