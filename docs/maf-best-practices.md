@@ -128,8 +128,7 @@ flowchart LR
 ```
 
 Panelist behavior is a `Responder` callable, so the workflow is deterministic and
-unit-testable without an LLM; production wires panelists to agents. See
-`tutorials/22-group-chat-debate/`.
+unit-testable without an LLM; production wires panelists to agents.
 
 ### Handoff & tool-routing — orchestration
 
@@ -178,7 +177,7 @@ renders these to Mermaid + Graphviz under `docs/workflows/`.
   at import time, and stringified annotations break that.
 - `scripts/visualize_workflows.py` renders **declarative YAML** workflows; Python
   `WorkflowBuilder` graphs (pre-purchase, return-replace, group-chat) are
-  diagrammed by hand in this doc and the tutorials.
+  diagrammed by hand in this document.
 
 ## Related documents
 

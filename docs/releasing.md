@@ -6,7 +6,7 @@ How a version gets cut, and what has to be true before an image reaches anyone.
 
 | Trigger | Tests | Images | Published as |
 |---|---|---|---|
-| Pull request | Full suite, plus evals and tutorials | Built, loaded, smoke-tested, **discarded** | nothing |
+| Pull request | Full suite, plus evals | Built, loaded, smoke-tested, **discarded** | nothing |
 | Push to `main` | Full suite | Built and pushed **after** all four test jobs pass | `:main`, `:sha-<7>` |
 | Tag `vX.Y.Z` | Full suite, re-run against the tagged commit | Built and pushed after tests **and a human approval** | `:vX.Y.Z`, `:latest` |
 | Tag `vX.Y.Z-rc.N` | Same | Same | `:vX.Y.Z-rc.N` only — `:latest` does not move |
@@ -31,7 +31,7 @@ human check, not on whatever merged an hour ago.
 
 ## Cutting a release
 
-1. **`main` is green.** Check `tests.yml`, `evals.yml` and `tutorials.yml` on the commit you intend
+1. **`main` is green.** Check `tests.yml` and `evals.yml` on the commit you intend
    to tag.
 
 2. **Set the version everywhere.**

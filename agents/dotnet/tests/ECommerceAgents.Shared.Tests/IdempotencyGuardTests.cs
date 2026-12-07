@@ -177,7 +177,7 @@ public sealed class IdempotencyGuardTests : IAsyncLifetime
 
         await conn.ExecuteAsync(
             @"INSERT INTO idempotency_keys (`key`, scope, status, created_at)
-              VALUES (@key, @scope, 'in_progress', NOW() - INTERVAL '5 minutes')",
+              VALUES (@key, @scope, 'in_progress', NOW() - INTERVAL 5 MINUTE)",
             new { key, scope });
         return key;
     }

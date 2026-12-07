@@ -132,4 +132,4 @@ recorded. Costs real money — roughly $0.50 for the run above.
 
 - [Orchestration patterns](concepts/06-orchestration-patterns.md) — what each mode *is*
 - [Reported vs actual](reported-vs-actual.md) — how both defects above were found
-- [Chapter 21 — Capstone Tour](https://nitinksingh.com/e-commerce-agents/tutorials/21-capstone-tour/) — where each mode lives in the code
+- [Orchestration patterns](concepts/06-orchestration-patterns.md) — when each mode fits

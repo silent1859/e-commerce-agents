@@ -1,20 +1,14 @@
 """Record/replay chat client — runs agents against a frozen LLM cassette.
 
-Removes the paid-key wall for anyone running the tutorials or the
-integration-marked test suites: with ``LLM_PROVIDER=replay`` and a committed
+With ``LLM_PROVIDER=replay`` and a committed
 fixtures directory, an agent runs exactly as it did when the fixture was
 recorded, with zero network calls and zero credentials.
 
-Usage::
-
-    LLM_PROVIDER=replay uv run python tutorials/01-first-agent/python/main.py
-    LLM_PROVIDER=replay RECORD=true uv run python tutorials/01-first-agent/python/main.py
-
-The first form plays back whatever is already in ``REPLAY_FIXTURES_DIR``
+Replay uses the fixtures in ``REPLAY_FIXTURES_DIR``
 (default ``tests/fixtures/replay``, relative to the process's cwd — each
 chapter/test module should pass its own directory so cassettes live next to
 the test that uses them, the same way VCR-style cassette libraries do).
-The second form additionally falls through to a real call — via
+With ``RECORD=true``, a missing fixture falls through to a real call via
 ``REPLAY_RECORD_PROVIDER`` (``openai`` or ``azure``, using the same
 credentials ``shared.factory.get_chat_client()`` would use for that
 provider) — whenever a fixture is missing, and persists the response before
@@ -54,13 +48,6 @@ Design notes:
   ``shared/remote_agent.py`` already makes for the A2A transport): the full
   recorded/replayed response is emitted as one ``ChatResponseUpdate`` per
   message.
-- ``tutorials/_shared/replay_client.py`` is a second, independent copy of
-  this file — the tutorials workspace has its own venv with no path
-  dependency on ``agents/python``, so it can't import this module directly.
-  Same precedent as ``patch_maf.py`` / ``tutorials/_shared/maf_bootstrap.py``.
-  Keep the two in sync when either changes, with one deliberate exception:
-  ``_normalize_for_hash`` is intentionally *not* mirrored there. See its
-  docstring for why.
 """
 
 from __future__ import annotations
@@ -237,10 +224,6 @@ def _normalize_for_hash(canonical: dict[str, Any]) -> dict[str, Any]:
     bug. ``test_deterministic_product_ids_are_load_bearing_for_this_design``
     guards that.
 
-    Note: ``tutorials/_shared/replay_client.py`` deliberately does *not* carry
-    this. Tutorial chapters never touch the database, so they have no volatile
-    payloads to strip, and changing their hash would invalidate every recorded
-    tutorial fixture for no benefit.
     """
     messages = [
         _scrub(m) if isinstance(m, dict) and m.get("role") == "tool" else m

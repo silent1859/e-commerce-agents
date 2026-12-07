@@ -16,9 +16,7 @@ on purpose: this repo's governing principle is that every concept it uses is
 explained in the repo itself, not just imported from a library whose
 internals a reader can't see. A retry-with-jittered-backoff loop and a
 failure-ratio circuit breaker are both short enough to write and read in
-full here — see the A2A protocol chapter (tutorials/23-a2a-protocol/) for
-the worked-through version of exactly this mechanism, and this module's own
-docstrings for the production shape.
+full here.
 
 Drop-in usage — construct an ``httpx.AsyncClient`` with this as its
 transport, no other call-site changes needed::

@@ -155,7 +155,7 @@ public sealed class AgentHostHistoryTests : IAsyncLifetime
         );
         await conn.ExecuteAsync(
             @"INSERT INTO messages (conversation_id, role, content, agent_name, created_at) VALUES
-              (@cid, 'user', 'earlier question', NULL, NOW() - INTERVAL '1 minutes'),
+              (@cid, 'user', 'earlier question', NULL, NOW() - INTERVAL 1 MINUTE),
               (@cid, 'assistant', 'earlier answer', 'order-management', NOW())",
             new { cid = conversationId }
         );

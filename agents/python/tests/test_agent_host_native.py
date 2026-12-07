@@ -14,29 +14,16 @@ Verifies:
 
 from __future__ import annotations
 
-import asyncio
-import os
-import pathlib
-import sys
-from types import SimpleNamespace
-
 import pytest
 
-# Load the repo-root .env into os.environ so the integration tests see the
-# live Azure / OpenAI credentials the rest of the suite uses.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
-from tutorials._shared import maf_bootstrap  # noqa: E402
-
-maf_bootstrap.bootstrap()
-
-from shared.context import current_user_email  # noqa: E402
-from shared.agent_host import (  # noqa: E402
+from shared.agent_host import (
     _history_as_maf_messages,
     _rehydrate_history_from_session,
     _run_agent_native,
     _run_agent_native_stream,
 )
-
+from shared.config import settings
+from shared.context import current_user_email
 
 # ─────────────────────── Pure helpers ───────────────────────
 
@@ -343,14 +330,11 @@ async def test_run_agent_native_stream_metadata_box_skipped_when_stream_has_no_f
 
 
 def _llm_available() -> bool:
-    provider = os.environ.get("LLM_PROVIDER", "openai").lower()
+    provider = settings.LLM_PROVIDER.lower()
     if provider == "azure":
-        return bool(
-            os.environ.get("AZURE_OPENAI_ENDPOINT")
-            and (os.environ.get("AZURE_OPENAI_KEY") or os.environ.get("AZURE_OPENAI_API_KEY"))
-        )
-    key = os.environ.get("OPENAI_API_KEY", "")
-    return bool(key) and not key.startswith("sk-your-")
+        return bool(settings.AZURE_OPENAI_ENDPOINT and settings.AZURE_OPENAI_KEY)
+    key = settings.OPENAI_API_KEY
+    return provider == "openai" and bool(key) and not key.startswith("sk-your-")
 
 
 @pytest.mark.integration
@@ -359,6 +343,7 @@ def _llm_available() -> bool:
 async def test_native_path_against_real_llm() -> None:
     """Proves the native path produces a sensible answer against Azure/OpenAI."""
     from agent_framework import Agent
+
     from shared.factory import get_chat_client
 
     agent = Agent(
@@ -375,6 +360,7 @@ async def test_native_path_against_real_llm() -> None:
 @pytest.mark.skipif(not _llm_available(), reason="no LLM credentials in .env")
 async def test_native_path_streams_real_llm_output() -> None:
     from agent_framework import Agent
+
     from shared.factory import get_chat_client
 
     agent = Agent(

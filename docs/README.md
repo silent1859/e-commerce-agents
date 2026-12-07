@@ -12,12 +12,11 @@ This folder contains the full technical documentation for E-Commerce Agents.
 
 1. [Concepts](concepts/) — 14 pages, What/Why/When/How, starting from "what is an agent" and
    building up to production concerns. No prior AI/agent knowledge assumed.
-2. [Tutorials](../tutorials/) — build a tiny version of each concept yourself, chapter by chapter.
-3. Then come back here — the rest of this page assumes the vocabulary those two build.
+2. [Architecture](architecture.md) — trace the concepts through the application.
 
 ### "I just want to run it"
 
-1. [Project README → Quick Start](../README.md#quick-start)
+1. [Project README → Local start](../README.md#本地启动)
 2. [Deployment Guide](deployment.md) — Docker Compose profiles, `dev.sh` flags, environment variables
 3. [Troubleshooting](troubleshooting.md) — if something doesn't start
 

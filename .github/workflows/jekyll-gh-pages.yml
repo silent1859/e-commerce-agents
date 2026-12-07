@@ -17,13 +17,11 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "tutorials/**"
       - "scripts/build_docs_site.py"
       - ".github/workflows/jekyll-gh-pages.yml"
   pull_request:
     paths:
       - "docs/**"
-      - "tutorials/**"
       - "scripts/build_docs_site.py"
       - ".github/workflows/jekyll-gh-pages.yml"
   workflow_dispatch:
@@ -40,6 +38,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.repository.has_pages || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

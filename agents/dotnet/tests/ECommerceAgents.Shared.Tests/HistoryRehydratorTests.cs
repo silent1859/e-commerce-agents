@@ -137,9 +137,9 @@ public sealed class HistoryRehydratorTests : IAsyncLifetime
         {
             await conn.ExecuteAsync(
                 @"INSERT INTO messages (conversation_id, role, content, agent_name, created_at) VALUES
-                  (@cid, 'user', 'q1', NULL, NOW() - INTERVAL '2 minutes'),
-                  (@cid, 'assistant', 'a1', 'order-management', NOW() - INTERVAL '1 minutes'),
-                  (@cid, 'system', 'ignored system row', NULL, NOW() - INTERVAL '30 seconds'),
+                  (@cid, 'user', 'q1', NULL, NOW() - INTERVAL 2 MINUTE),
+                  (@cid, 'assistant', 'a1', 'order-management', NOW() - INTERVAL 1 MINUTE),
+                  (@cid, 'system', 'ignored system row', NULL, NOW() - INTERVAL 30 SECOND),
                   (@cid, 'user', 'q2', NULL, NOW())",
                 new { cid = conversationId }
             );

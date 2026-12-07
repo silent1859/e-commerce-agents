@@ -10,10 +10,8 @@ dist/
 .uv/
 uv.lock
 # ...but the main Python app's lockfile IS committed so CI installs are
-# reproducible and setup-uv's cache key (**/uv.lock) resolves. Same reasoning
-# for the tutorials workspace (tutorials/pyproject.toml).
+# reproducible and setup-uv's cache key (**/uv.lock) resolves.
 !agents/python/uv.lock
-!tutorials/uv.lock
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -81,15 +79,6 @@ Thumbs.db
 
 # Logs
 *.log
-
-# Tutorial local-run artifacts
-# (workflow.mmd / workflow.dot / session.json are intentionally committed in
-# some chapters as reference output — don't ignore those. Only ignore clearly
-# transient runtime state: checkpoints written during a run.)
-tutorials/*/python/checkpoints/
-tutorials/*/python/.checkpoints/
-tutorials/*/dotnet/checkpoints/
-tutorials/*/dotnet/.checkpoints/
 
 # Portfolio screenshot artifacts (local-only, regenerable)
 portfolio-screenshots/

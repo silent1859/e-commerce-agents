@@ -187,7 +187,8 @@ public sealed class SharedToolsTests : IAsyncLifetime
         {
             await conn.ExecuteAsync(
                 @"INSERT INTO restock_schedule (product_id, warehouse_id, expected_quantity, expected_date)
-                  VALUES (@p, @w, 50, CURRENT_DATE + 7), (@p, @w, 25, CURRENT_DATE - 7)",
+                  VALUES (@p, @w, 50, CURRENT_DATE + INTERVAL 7 DAY),
+                         (@p, @w, 25, CURRENT_DATE - INTERVAL 7 DAY)",
                 new { p = _productId, w = _warehouseId }
             );
         }

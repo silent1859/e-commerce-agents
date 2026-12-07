@@ -216,9 +216,7 @@ jobs:
   # Deliberately NOT in `needs`:
   #   workflow-visualization-drift  — gated behind vars.WORKFLOW_VISUALIZATION_ON_BUILD,
   #     so it is skipped on most runs, and a skipped dependency would skip this job too.
-  #   evals.yml / tutorials.yml     — they gate the pull request, not the image. Tutorial
-  #     CI has nothing to do with the contents of these images, and coupling them means a
-  #     broken tutorial chapter blocks a security fix from shipping.
+  #   evals.yml                      — evals gate pull requests separately.
   publish-main:
     name: Publish :main images
     needs: [python-tests, mcp-package-tests, dotnet-tests, web-tests]

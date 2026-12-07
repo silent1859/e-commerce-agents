@@ -57,11 +57,10 @@ individual pages here when a term needs unpacking.
 
 ## How this fits together with the rest of the repo
 
-Four layers, each answering a different question:
+Three layers, each answering a different question:
 
 ```
 docs/concepts/       "What is this idea, and why would I reach for it?"
-tutorials/NN         "Show me — I'll build a tiny version myself."
 agents/python/       "Here it is doing real work, at scale, in production code."
 docs/architecture.md "How does the whole system fit together?"
 ```

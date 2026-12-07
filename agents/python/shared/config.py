@@ -100,8 +100,7 @@ class Settings(BaseSettings):
     # points OpenAIChatClient at any OpenAI-compatible endpoint (GitHub Models,
     # OpenRouter, vLLM, LM Studio, Azure AI Foundry's OpenAI-compatible route)
     # instead of api.openai.com. Unset by default; only takes effect when
-    # LLM_PROVIDER=openai. See tutorials/00-setup/README.md for the GitHub
-    # Models path, which is free with a GitHub PAT.
+    # LLM_PROVIDER=openai.
     LLM_BASE_URL: str = ""
     # replay-provider settings — see shared/replay_client.py. RECORD=true makes
     # a missing fixture fall through to a real call (via REPLAY_RECORD_PROVIDER)

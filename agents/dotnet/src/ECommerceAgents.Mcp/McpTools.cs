@@ -65,7 +65,7 @@ public static class McpTools
             Warehouse: (string)r.warehouse,
             Region: (string)r.region,
             Quantity: (int)r.quantity,
-            LowStock: (bool)r.low_stock
+            LowStock: Convert.ToBoolean((object)r.low_stock)
         )).ToList();
         var total = warehouses.Sum(w => w.Quantity);
         return new CheckStockResult(total > 0, total, warehouses);

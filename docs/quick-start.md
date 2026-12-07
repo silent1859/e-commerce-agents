@@ -287,6 +287,6 @@ The two most common:
 ## Where to go next
 
 - [Concepts](./concepts/) — what an agent is, why more than one, what a graph means here
-- [Tutorials](../tutorials/) — 34 chapters, Python and .NET, each runnable without an API key
+- [MySQL migration and BGE setup](mysql-migration.md) — database initialization, vector generation and sync
 - [Architecture](./architecture.md) — how the whole system fits together
 - [Deployment](./deployment.md) — configuration reference, profiles, environment variables

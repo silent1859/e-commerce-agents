@@ -71,7 +71,7 @@ public sealed class InventoryTools(DatabasePool pool, AgentSettings settings)
             Warehouse: (string)r.warehouse,
             Region: (string)r.region,
             ExpectedQuantity: (int)r.expected_quantity,
-            ExpectedDate: ((DateOnly)r.expected_date).ToString("yyyy-MM-dd")
+            ExpectedDate: ((DateTime)r.expected_date).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
         )).ToList();
 
         return new RestockScheduleResult(
@@ -500,7 +500,7 @@ public sealed class InventoryTools(DatabasePool pool, AgentSettings settings)
             ExpectedRestock: nextRestock is null
                 ? null
                 : new RestockForecast(
-                    Date: ((DateOnly)nextRestock.expected_date).ToString("yyyy-MM-dd"),
+                    Date: ((DateTime)nextRestock.expected_date).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                     Quantity: (int)nextRestock.expected_quantity,
                     Warehouse: (string)nextRestock.warehouse
                 ),

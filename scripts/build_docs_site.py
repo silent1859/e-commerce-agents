@@ -11,17 +11,9 @@ repository, never a second copy of it. That distinction is the whole design:
   H1, which just-the-docs would then render a second time. So front matter is
   injected here, at build time, into a gitignored ``_site_src/``.
 
-- **Links point in three directions and must all keep working.** Tutorials link
-  to sibling chapters, up to ``docs/``, and out to real source files under
-  ``agents/``. Docs link back to the root README. Publishing ``docs/`` alone
-  breaks one of those directions; publishing all three trees into one site means
-  every relative link has to be rewritten to either a site path or a GitHub blob
-  URL. That rewriting is the bulk of this script, and ``--check`` is what stops
-  it rotting.
-
-Reverse of ``scripts/migrate_tutorials_to_hugo.py``, which moved content *out*
-of the repo and left stubs behind — the decision Phase 4 spent weeks undoing.
-This one only ever reads.
+- **Relative links remain usable.** The builder rewrites links to generated
+  pages within the site and links to other repository files on GitHub.
+  Use ``--check`` to validate the generated documentation.
 
 Usage::
 
@@ -49,8 +41,8 @@ GITHUB_BRANCH = "main"
 # last-resort meta description and, more importantly, as the sentinel the
 # build checks for: a page still carrying it has no description of its own.
 SITE_DESCRIPTION = (
-    "Multi-agent orchestration with Microsoft Agent Framework — concepts, 34 tutorial "
-    "chapters, and a running reference implementation in Python and .NET."
+    "A multi-agent commerce platform with a LangGraph Python backend, MySQL search, "
+    "and a reference implementation in .NET."
 )
 
 # ── section taxonomy ──────────────────────────────────────────────────────
@@ -70,12 +62,7 @@ class Section:
     summary: str
     # Repo-relative markdown paths, in the order they should appear.
     pages: tuple[str, ...] = ()
-    # A real file to use as this section's landing page, when the repo already
-    # has one worth publishing. Tutorials and Concepts both do — their READMEs
-    # carry the learning-path table and the two reading paths, which a
-    # one-line synthesised summary would throw away. It also makes the 3
-    # chapter links to `../README.md` resolve to the site's own index instead
-    # of bouncing the reader out to GitHub.
+    # Existing Markdown used as the section landing page.
     index_source: str | None = None
 
 
@@ -90,6 +77,7 @@ SECTIONS: tuple[Section, ...] = (
             "docs/demo-guide.md",
             "docs/deployment.md",
             "docs/troubleshooting.md",
+            "docs/mysql-migration.md",
             "docs/roadmap.md",
         ),
     ),
@@ -100,14 +88,6 @@ SECTIONS: tuple[Section, ...] = (
         "in this repo means — written for a developer who is new to the AI side.",
         (),  # populated from docs/concepts/ below
         index_source="docs/concepts/README.md",
-    ),
-    Section(
-        "Tutorials",
-        4,
-        "Thirty-four chapters, each with a runnable example in Python and .NET, "
-        "building from one agent to the full capstone.",
-        (),  # populated from tutorials/ below
-        index_source="tutorials/README.md",
     ),
     Section(
         "Architecture",
@@ -152,32 +132,9 @@ SECTIONS: tuple[Section, ...] = (
             "docs/adr/0003-yaml-prompt-composition.md",
             "docs/adr/0004-maf-native-execution.md",
             "docs/adr/0005-dual-stack-parity.md",
-            "tutorials/_shared/jargon-glossary.md",
-            "tutorials/_shared/mermaid-style-guide.md",
         ),
     ),
 )
-
-# Tutorial tiers, copied from tutorials/README.md's own "Tiers" section rather
-# than renumbered here. The labels have to match exactly: a site nav reading
-# "Tier 7 — Missing Concepts" against a repo that calls the same five chapters
-# Tier 6 is worse than no grouping at all, because both look authoritative.
-# Setup, Capstone and the bonus chapter genuinely sit outside the tiers there,
-# so they keep their own headings instead of being folded into a neighbour.
-TIERS: tuple[tuple[str, range], ...] = (
-    ("Setup", range(0, 1)),
-    ("Tier 1 — Core Agent", range(1, 5)),
-    ("Tier 2 — Agent Internals", range(5, 9)),
-    ("Tier 3 — Workflow Foundations", range(9, 12)),
-    ("Tier 4 — Orchestrations", range(12, 17)),
-    ("Tier 5 — Advanced", range(17, 21)),
-    ("Capstone", range(21, 22)),
-    ("Bonus Pattern", range(22, 23)),
-    ("Tier 6 — Missing Concepts", range(23, 28)),
-    ("Tier 7 — Patterns Without Production Wiring", range(28, 32)),
-    ("Cost Control", range(32, 33)),
-)
-
 
 @dataclass
 class Page:
@@ -188,34 +145,11 @@ class Page:
     title: str
     nav_order: int
     parent: str | None = None
-    grand_parent: str | None = None
     has_children: bool = False
     body: str = ""
     # Set for pages this script synthesises (section indexes), which have no
     # source file to link back to.
     generated: bool = False
-
-
-def chapter_tier(slug: str) -> str:
-    """Map ``14-handoff-orchestration`` to its tier title."""
-    match = re.match(r"(\d+)", slug)
-    number = int(match.group(1)) if match else 99
-    for title, span in TIERS:
-        if number in span:
-            return title
-    return TIERS[-1][0]
-
-
-def chapter_sort_key(slug: str) -> tuple[int, str]:
-    """Order chapters numerically, keeping ``20b`` next to ``20``.
-
-    Plain alphabetical sorting puts ``20b-devui`` *before* ``20-visualization``,
-    which reads as a numbering error to anyone scanning the nav.
-    """
-    match = re.match(r"(\d+)([a-z]*)", slug)
-    if not match:
-        return (99, slug)
-    return (int(match.group(1)), match.group(2))
 
 
 def read_title_and_body(path: Path) -> tuple[str, str]:
@@ -306,46 +240,6 @@ def collect_pages() -> list[Page]:
                         title=title,
                         nav_order=order,
                         parent=section.title,
-                        body=body,
-                    )
-                )
-            continue
-
-        if section.title == "Tutorials":
-            for tier_order, (tier_title, _) in enumerate(TIERS, start=1):
-                tier_slug = tier_title.split(" — ")[0].lower().replace(" ", "-")
-                # "Setup" / "Capstone" / "Bonus Pattern" have no "Tier N"
-                # prefix, so the split above already yields a usable slug.
-                pages.append(
-                    Page(
-                        source=Path(f"{slug}/{tier_slug}.md"),
-                        out_path=Path(slug) / f"{tier_slug}.md",
-                        title=tier_title,
-                        nav_order=tier_order,
-                        parent=section.title,
-                        has_children=True,
-                        body=f"Chapters in {tier_title}.",
-                        generated=True,
-                    )
-                )
-
-            chapter_dirs = sorted(
-                (p for p in (REPO_ROOT / "tutorials").iterdir() if p.is_dir() and p.name[0].isdigit()),
-                key=lambda p: chapter_sort_key(p.name),
-            )
-            for order, directory in enumerate(chapter_dirs, start=1):
-                readme = directory / "README.md"
-                if not readme.exists():
-                    continue
-                title, body = read_title_and_body(readme)
-                pages.append(
-                    Page(
-                        source=readme.relative_to(REPO_ROOT),
-                        out_path=Path(slug) / f"{directory.name}.md",
-                        title=title,
-                        nav_order=order,
-                        parent=chapter_tier(directory.name),
-                        grand_parent=section.title,
                         body=body,
                     )
                 )
@@ -465,7 +359,7 @@ class Rewriter:
 # Every one of the 85 pages shipped with the same meta description — the
 # site-level fallback from _config.yml — because the generator emitted no
 # per-page `description`. Verified against the deployed site, not assumed:
-# the home page, a guide, a concept page and a tutorial chapter all served
+# the home page, a guide and a concept page all served
 # byte-identical <meta name="description">, <meta property="og:description">
 # and JSON-LD `description`. To a search engine that is 85 near-duplicate
 # pages, which is the single worst thing a docs site can do to itself.
@@ -573,7 +467,7 @@ def seo_type(page: Page) -> str:
     documents for developer documentation.
     """
     top = page.out_path.parts[0] if page.out_path.parts else ""
-    return "TechArticle" if top in {"tutorials", "concepts", "guides", "architecture"} else "WebPage"
+    return "TechArticle" if top in {"concepts", "guides", "architecture"} else "WebPage"
 
 
 _MERMAID_FENCE_RE = re.compile(r"(^```mermaid[^\n]*\n)(.*?)(^```\s*$)", re.M | re.S)
@@ -684,8 +578,6 @@ def front_matter(page: Page, body: str = "") -> str:
     lines = ["---", "layout: default", f'title: "{page.title}"', f"nav_order: {page.nav_order}"]
     if page.parent:
         lines.append(f'parent: "{page.parent}"')
-    if page.grand_parent:
-        lines.append(f'grand_parent: "{page.grand_parent}"')
     if page.has_children:
         lines.append("has_children: true")
 
@@ -992,9 +884,8 @@ def build(check_only: bool) -> int:
 
     known_parents = {p.title for p in pages if p.has_children}
     for page in pages:
-        for rel, kind in ((page.parent, "parent"), (page.grand_parent, "grand_parent")):
-            if rel and rel not in known_parents:
-                rewriter.problems.append(f"{page.out_path}: {kind} {rel!r} has no page declaring has_children")
+        if page.parent and page.parent not in known_parents:
+            rewriter.problems.append(f"{page.out_path}: parent {page.parent!r} has no page declaring has_children")
 
     if rewriter.problems:
         print(f"{len(rewriter.problems)} problem(s):", file=sys.stderr)
