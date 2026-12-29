@@ -31,6 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # Existing tests pin reference MAF contracts; test_langgraph_runtime explicitly
 # selects LangGraph and exercises its real graphs without provider requests.
 os.environ.setdefault("AGENT_FRAMEWORK", "maf")
+# Only explicit integration tests may use the isolated Redis container.
+os.environ["PRODUCT_CACHE_ENABLED"] = "false"
 INIT_SQL = REPO_ROOT / "docker" / "mysql" / "init.sql"
 
 

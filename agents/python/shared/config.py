@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "mysql://ecommerce:ecommerce_secret@localhost:3306/ecommerce_agents"
 
     # ── Redis ───────────────────────────────────────────────────────
+    PRODUCT_CACHE_ENABLED: bool = True
+    PRODUCT_CACHE_NAMESPACE: str = "ecommerce:catalog:v1"
     REDIS_URL: str = "redis://localhost:6379"
 
     # ── Rate limiting (shared/rate_limit.py, Phase 6.3) ────────────────

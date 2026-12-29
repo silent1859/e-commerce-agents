@@ -28,6 +28,10 @@ COPY pyproject.toml uv.lock ./
 COPY packages/db/ packages/db/
 RUN uv sync --frozen --no-dev --no-install-project
 
+# Cache the search response tokenizer at build time, outside the request path.
+ENV TIKTOKEN_CACHE_DIR=/app/.tiktoken
+RUN .venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+
 # Patch MAF v1.0 empty __init__.py (ships without re-exports)
 COPY patch_maf.py .
 RUN uv run --no-project python patch_maf.py

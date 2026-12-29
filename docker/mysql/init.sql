@@ -45,6 +45,11 @@ CREATE TABLE product_embeddings (
     id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY DEFAULT (UUID()),
     product_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
     embedding JSON,                    -- Dense embedding array
+    chunk_index INT UNSIGNED,
+    chunk_count INT UNSIGNED,
+    chunk_type VARCHAR(24),
+    chunk_text TEXT,
+    UNIQUE KEY uq_product_chunk (product_id, embedding_model, chunk_index),
     embedding_model VARCHAR(100),
     source_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6),

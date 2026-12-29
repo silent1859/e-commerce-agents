@@ -5,6 +5,7 @@ from __future__ import annotations
 import ecommerce_db
 
 from shared.config import settings
+from shared.product_cache import close_cache
 
 _pool: ecommerce_db.Pool | None = None
 
@@ -29,6 +30,7 @@ def get_pool() -> ecommerce_db.Pool:
 async def close_db_pool() -> None:
     """Close the connection pool. Call in agent lifespan shutdown."""
     global _pool
+    await close_cache()
     if _pool:
         from shared.langgraph_checkpoints import release_langgraph_savers
 

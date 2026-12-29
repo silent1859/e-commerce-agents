@@ -13,39 +13,60 @@ from openai import APIError, APIStatusError
 
 from shared.config import settings
 from shared.factory import get_embedding_model, get_embedding_profile, get_embeddings_client
-from shared.product_embeddings import PRODUCT_FIELDS, SOURCE_HASH, build_embedding_text, ensure_source_hash_column
+from shared.product_cache import close_cache, invalidate_catalog
+from shared.product_embeddings import PRODUCT_FIELDS, SOURCE_HASH, ensure_source_hash_column, product_chunks
 
 logger = logging.getLogger(__name__)
 
 
-async def sync_once(conn: ecommerce_db.Connection, client: Any, model: str, profile: str) -> tuple[int, int]:
+# An older single-vector row has NULL ordinals and is rebuilt on the next scan.
+COMPLETE = f"""SELECT 1 FROM product_embeddings pe
+    WHERE pe.product_id = p.id AND pe.embedding_model = $1 AND pe.source_hash = {SOURCE_HASH}
+    GROUP BY pe.product_id
+    HAVING COUNT(*) = MIN(pe.chunk_count) AND MIN(pe.chunk_count) = MAX(pe.chunk_count)
+       AND MIN(pe.chunk_index) = 0 AND MAX(pe.chunk_index) = COUNT(*) - 1"""
+
+
+async def encode_children(client: Any, model: str, chunks: list[tuple[str, str]]) -> list[list[float]]:
+    vectors = []
+    for start in range(0, len(chunks), 20):
+        texts = [text for _, text in chunks[start : start + 20]]
+        async with asyncio.timeout(30):
+            response = await client.embeddings.create(model=model, input=texts)
+        items = sorted(response.data, key=lambda item: item.index)
+        if [item.index for item in items] != list(range(len(texts))):
+            raise ValueError("Incomplete or duplicate child embeddings")
+        for item in items:
+            vector = item.embedding
+            if not vector or not all(math.isfinite(v) for v in vector) or not any(vector):
+                raise ValueError("Invalid embedding")
+            if (model == "BAAI/bge-m3" and len(vector) != 1024) or (vectors and len(vector) != len(vectors[0])):
+                raise ValueError("Unexpected embedding dimensions")
+            vectors.append(vector)
+    return vectors
+
+
+async def sync_once(
+    conn: ecommerce_db.Connection, client: Any, model: str, profile: str, *, force: bool = False
+) -> tuple[int, int]:
     """Return the number stored and the number of invalid products to retry."""
     stored = failed = 0
     cursor = ""
     while rows := await conn.fetch(
         f"""SELECT {PRODUCT_FIELDS}, {SOURCE_HASH} AS source_hash
             FROM products p
-            WHERE p.is_active AND p.id > $2 AND NOT EXISTS (
-                SELECT 1 FROM product_embeddings pe
-                WHERE pe.product_id = p.id AND pe.embedding_model = $1 AND pe.source_hash = {SOURCE_HASH}
-            )
+            WHERE p.is_active AND p.id > $2 AND ($3 OR NOT EXISTS ({COMPLETE}))
             ORDER BY p.id LIMIT 50""",
         profile,
         cursor,
+        force,
     ):
         cursor = str(rows[-1]["id"])
         for product in rows:
             product_id, source_hash = product["id"], product["source_hash"]
             try:
-                async with asyncio.timeout(30):
-                    response = await client.embeddings.create(model=model, input=[build_embedding_text(product)])
-                if len(response.data) != 1 or response.data[0].index != 0:
-                    raise ValueError("Unexpected response count or index")
-                embedding = response.data[0].embedding
-                if not embedding or not all(math.isfinite(value) for value in embedding) or not any(embedding):
-                    raise ValueError("Invalid embedding")
-                if model == "BAAI/bge-m3" and len(embedding) != 1024:
-                    raise ValueError("Unexpected BGE-M3 dimensions")
+                chunks = product_chunks(product)
+                vectors = await encode_children(client, model, chunks)
             except APIStatusError as error:
                 if error.status_code not in (400, 422):
                     raise
@@ -66,12 +87,8 @@ async def sync_once(conn: ecommerce_db.Connection, client: Any, model: str, prof
                 )
                 if latest != source_hash:
                     continue
-                if await conn.fetchval(
-                    """SELECT 1 FROM product_embeddings
-                       WHERE product_id = $1 AND embedding_model = $2 AND source_hash = $3 LIMIT 1""",
-                    product_id,
-                    profile,
-                    source_hash,
+                if not force and await conn.fetchval(
+                    f"SELECT 1 FROM products p WHERE p.id = $2 AND EXISTS ({COMPLETE})", profile, product_id
                 ):
                     continue
                 await conn.execute(
@@ -79,19 +96,22 @@ async def sync_once(conn: ecommerce_db.Connection, client: Any, model: str, prof
                     product_id,
                     profile,
                 )
-                await conn.execute(
-                    """INSERT INTO product_embeddings (product_id, embedding, embedding_model, source_hash)
-                       VALUES ($1, $2, $3, $4)""",
-                    product_id,
-                    embedding,
-                    profile,
-                    source_hash,
+                await conn.executemany(
+                    """INSERT INTO product_embeddings
+                       (product_id, embedding, embedding_model, source_hash,
+                        chunk_index, chunk_count, chunk_type, chunk_text)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)""",
+                    [
+                        (product_id, vectors[i], profile, source_hash, i, len(chunks), kind, text)
+                        for i, (kind, text) in enumerate(chunks)
+                    ],
                 )
-                stored += 1
+            stored += 1
+            await invalidate_catalog()
     return stored, failed
 
 
-async def run(*, once: bool, interval: float) -> int:
+async def run(*, once: bool, interval: float, force: bool = False) -> int:
     model, profile = get_embedding_model(), get_embedding_profile()
     client = get_embeddings_client()
     try:
@@ -100,7 +120,7 @@ async def run(*, once: bool, interval: float) -> int:
                 conn = await ecommerce_db.connect(settings.DATABASE_URL)
                 try:
                     await ensure_source_hash_column(conn)
-                    stored, failed = await sync_once(conn, client, model, profile)
+                    stored, failed = await sync_once(conn, client, model, profile, force=force)
                 finally:
                     await conn.close()
                 if stored or failed or once:
@@ -113,6 +133,7 @@ async def run(*, once: bool, interval: float) -> int:
                     return 1
             await asyncio.sleep(interval)
     finally:
+        await close_cache()
         await client.close()
 
 

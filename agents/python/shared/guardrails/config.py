@@ -22,7 +22,7 @@ SANITIZE_TOOLS: dict[str, set[str] | None] = {
     "search_products": {"name", "description", "specs", "features"},
     "get_product_details": {"name", "description", "specs", "features"},
     "find_similar_products": {"name", "description"},
-    "semantic_search": {"name", "description"},
+    "semantic_search": {"name", "description", "matched_chunk", "specs"},
     "get_trending_products": {"name", "description"},
     # order-management: free-text order notes / status history
     "get_order_details": {"note", "notes", "reason", "comment", "description"},

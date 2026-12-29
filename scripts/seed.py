@@ -962,6 +962,10 @@ async def main(*, reset: bool = False) -> None:
             await seed_workflow_checkpoints(conn)
             await seed_hitl_requests(conn, user_ids)
 
+        from shared.product_cache import close_cache, invalidate_catalog
+
+        await invalidate_catalog()
+        await close_cache()
         logger.info("Seeding complete!")
     finally:
         await conn.close()

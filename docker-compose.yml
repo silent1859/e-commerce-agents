@@ -83,6 +83,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
+      REDIS_URL: redis://redis:6379
+      PRODUCT_CACHE_ENABLED: ${PRODUCT_CACHE_ENABLED:-true}
+      PRODUCT_CACHE_NAMESPACE: ${PRODUCT_CACHE_NAMESPACE:-ecommerce:catalog:v1}
       OAUTH_SEED_KEY: ${OAUTH_SEED_KEY:-dev-oauth-seed-change-me}
     restart: "no"
     profiles: ["seed"]
@@ -134,6 +137,8 @@ services:
     environment: &agent-env
       DATABASE_URL: mysql://ecommerce:ecommerce_secret@db:3306/ecommerce_agents
       REDIS_URL: redis://redis:6379
+      PRODUCT_CACHE_ENABLED: ${PRODUCT_CACHE_ENABLED:-true}
+      PRODUCT_CACHE_NAMESPACE: ${PRODUCT_CACHE_NAMESPACE:-ecommerce:catalog:v1}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4.1}

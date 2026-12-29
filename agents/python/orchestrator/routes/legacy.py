@@ -36,6 +36,7 @@ from shared.jwt_utils import (
     verify_password,
 )
 from shared.oauth.service_client import request_token
+from shared.product_cache import cached, invalidate_stock
 from shared.tool_inputs import clamp_limit
 
 logger = logging.getLogger(__name__)
@@ -1218,6 +1219,14 @@ async def list_products(
     offset: int = 0,
     _user: dict = Depends(optional_auth),
 ):
+    filters = (category, min_price, max_price, search, sort, limit, offset)
+    return await cached("list", json.dumps(filters), 60, lambda: _list_products(*filters))
+
+
+async def _list_products(
+    category: str | None, min_price: float | None, max_price: float | None,
+    search: str | None, sort: str, limit: int, offset: int,
+) -> dict:
     pool = get_pool()
     safe_limit = clamp_limit(limit, default=50, maximum=200)
     safe_offset = max(0, int(offset))
@@ -1285,6 +1294,13 @@ async def list_products(
 
 @router.get("/api/products/{product_id}")
 async def get_product(product_id: str, _user: dict = Depends(optional_auth)):
+    product = await cached("detail", product_id, 20, lambda: _load_product(product_id), check_product=True)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
+async def _load_product(product_id: str) -> dict | None:
     pool = get_pool()
     row = await pool.fetchrow(
         """SELECT p.id, p.name, p.description, p.category, p.brand, p.price,
@@ -1293,7 +1309,7 @@ async def get_product(product_id: str, _user: dict = Depends(optional_auth)):
         product_id,
     )
     if not row:
-        raise HTTPException(status_code=404, detail="Product not found")
+        return None
 
     # Get stock status
     stock = await pool.fetch(
@@ -2342,6 +2358,7 @@ async def _do_checkout(user_id: str, body: CheckoutRequest) -> dict:
                 cart_id,
             )
 
+    await invalidate_stock([str(item["product_id"]) for item in items])
     return {
         "order_id": order_id,
         "total": total,
